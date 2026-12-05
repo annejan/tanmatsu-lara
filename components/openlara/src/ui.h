@@ -717,7 +717,85 @@ namespace UI {
         Core::setDepthTest(true);
     }
 
+#ifdef _GAPI_SW
+    // Multiply two 0xAABBGGRR colours, channel by channel
+    uint32 mulColor(uint32 a, uint32 b) {
+        uint32 c = 0;
+        for (int k = 0; k < 32; k += 8)
+            c |= ((((a >> k) & 0xFF) * ((b >> k) & 0xFF) / 255) & 0xFF) << k;
+        return c;
+    }
+
+    uint32 lerpColor(uint32 a, uint32 b, float t) {
+        uint32 c = 0;
+        for (int k = 0; k < 32; k += 8) {
+            float x = float((a >> k) & 0xFF), y = float((b >> k) & 0xFF);
+            c |= (uint32(x + (y - x) * t) & 0xFF) << k;
+        }
+        return c;
+    }
+
+    // A rectangle in UI units, blended into the frame
+    void swRect(float x, float y, float w, float h, uint32 color) {
+        float kx = float(Core::width) / width, ky = float(Core::height) / height;
+        int x0 = int(x * kx), y0 = int(y * ky);
+        int x1 = max(x0 + 1, int((x + w) * kx)), y1 = max(y0 + 1, int((y + h) * ky));
+        GAPI::blendRect(x0, y0, x1, y1, color);
+    }
+
+    // The software renderer has no texture atlas, so the generated bar
+    // textures do not exist. Draw the bar straight into the frame, with the
+    // layout of addDynFrame / addDynBar and the colours of CommonTexData.
+    // Glyphs are batched and drawn later, so text stays on top of a bar.
+    void swBar(CommonTexType type, const vec2 &pos, const vec2 &size, float value, uint32 fgColor, uint32 bgColor, uint32 brColor1, uint32 brColor2, uint32 fgColor2) {
+        Core::validateRenderState();  // a pending clear must not wipe it later
+
+        if (brColor1 != 0 || brColor2 != 0) {
+            float x0 = pos.x - 2.0f, y0 = pos.y - 2.0f, x1 = x0 + size.x + 4.0f, y1 = y0 + size.y + 4.0f;
+            swRect(x0 - 1, y0 - 1, x1 - x0 + 2, 2, brColor1);  // top
+            swRect(x0 - 1, y0 - 1, 2, y1 - y0 + 2, brColor1);  // left
+            swRect(x0 + 1, y1 - 1, x1 - x0, 2, brColor2);      // bottom
+            swRect(x1 - 1, y0 + 1, 2, y1 - y0, brColor2);      // right
+        }
+        if (bgColor != 0)
+            swRect(pos.x - 1.0f, pos.y - 1.0f, size.x + 2.0f, size.y + 2.0f, bgColor);
+
+        if ((fgColor == 0 && fgColor2 == 0) || value <= 0.0f)
+            return;
+
+        static const uint32 rows[4][5] = { // CommonTexData in level.h
+            { 0x00000000, 0xFFA20058, 0xFFFFFFFF, 0xFFA20058, 0x00000000 }, // flash
+            { 0xFF2C5D71, 0xFF5E81AE, 0xFF2C5D71, 0xFF1B4557, 0xFF16304F }, // health
+            { 0xFF647464, 0xFFA47848, 0xFF647464, 0xFF4C504C, 0xFF303030 }, // oxygen
+            { 0x20202020, 0x60606060, 0x80808080, 0x60606060, 0x20202020 }, // option (middle column)
+        };
+
+        float w = size.x * value;
+        float x = pos.x;
+        if (type == CTEX_OPTION) { // its texture fades out at the left and right fifth
+            x += w * 0.2f;
+            w *= 0.6f;
+        }
+        int   rowCount = (type <= CTEX_OPTION) ? 5 : 1;
+        // A second colour makes a gradient from the left edge: draw it in columns
+        int   columns  = fgColor2 ? max(1, min(32, int(w / 4.0f))) : 1;
+        for (int c = 0; c < columns; c++) {
+            uint32 color = fgColor2 ? lerpColor(fgColor2, fgColor, (c + 0.5f) / columns) : fgColor;
+            float  cx    = x + w * c / columns;
+            float  cw    = w / columns;
+            for (int r = 0; r < rowCount; r++) {
+                uint32 rc = (type <= CTEX_OPTION) ? mulColor(rows[type][r], color) : color;
+                swRect(cx, pos.y + size.y * r / rowCount, cw, size.y / rowCount, rc);
+            }
+        }
+    }
+#endif
+
     void renderBar(CommonTexType type, const vec2 &pos, const vec2 &size, float value, uint32 fgColor = 0xFFFFFFFF, uint32 bgColor = 0x80000000, uint32 brColor1 = 0xFF4C504C, uint32 brColor2 = 0xFF748474, uint32 fgColor2 = 0) {
+    #ifdef _GAPI_SW
+        swBar(type, pos, size, value, fgColor, bgColor, brColor1, brColor2, fgColor2);
+        return;
+    #endif
         MeshBuilder *mesh = game->getMesh();
 
         if (brColor1 != 0 || brColor2 != 0)

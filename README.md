@@ -160,7 +160,7 @@ change it in the game's options menu.
 | 5 / 9 | Quick save / quick load |
 | Volume keys | Speaker volume |
 | F1 | Back to the launcher |
-| F2 | Show or hide the frame rate |
+| F2 | Show or hide the frame rate (hidden at start) |
 | F3 | Switch between 400×240 and the full 800×480 resolution |
 
 A USB gamepad also works. It uses OpenLara's default gamepad layout, including
@@ -236,6 +236,9 @@ It is changed as follows:
 - `gapi/sw.h`: polygons are clipped at the near plane and at a guard band
   around the screen, instead of being dropped or having their corners clamped.
 - `ui.h`: the pickup models in the HUD get a fresh depth buffer.
+- `ui.h`: the health, air and option bars are drawn straight into the frame.
+  Their textures are generated into the texture atlas of the GPU backends,
+  which the software renderer does not have.
 - `gapi/sw.h`: textures are perspective correct. The span is corrected every
   16 pixels and interpolated in between, as Quake did. One divide serves two
   span ends, and the texture coordinates are kept inside the texture.

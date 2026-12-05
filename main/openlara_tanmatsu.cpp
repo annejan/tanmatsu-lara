@@ -183,7 +183,7 @@ static QueueHandle_t input_queue = nullptr;
 
 // Test switches on the coloured keys: F2 shows the frame rate, F3 switches
 // between the default and the full panel resolution.
-static bool show_fps          = true;
+static bool show_fps          = false;  // F2 shows it
 static bool resolution_toggle = false;
 
 // Returns false when the player asked to leave.

@@ -400,6 +400,37 @@ namespace GAPI {
     #endif
     }
 
+    // Blend a rectangle of colour 0xAABBGGRR into the frame, in pixels
+    // [x0, x1) x [y0, y1). For the HUD bars: their textures live in the atlas
+    // of the GPU backends, which the software renderer does not have.
+    void blendRect(int x0, int y0, int x1, int y1, uint32 color) {
+        uint32 a = color >> 24;
+        if (a == 0) return;
+        x0 = max(x0, 0); y0 = max(y0, 0);
+        x1 = min(x1, Core::width); y1 = min(y1, Core::height);
+        if (x0 >= x1 || y0 >= y1) return;
+        swFreshen();
+        uint32 r = color & 0xFF, g = (color >> 8) & 0xFF, b = (color >> 16) & 0xFF;
+        ColorSW c = CONV_COLOR(r, g, b);
+        for (int y = y0; y < y1; y++) {
+            ColorSW *row = swColor + y * Core::width;
+            if (a >= 255) {
+                for (int x = x0; x < x1; x++) row[x] = c;
+                continue;
+            }
+        #ifdef COLOR_FMT_565
+            uint32 s  = (uint32(c) | (uint32(c) << 16)) & 0x07E0F81F;
+            uint32 ka = a >> 3, ki = 32 - ka;
+            for (int x = x0; x < x1; x++) {
+                uint32 d = row[x];
+                d = (d | (d << 16)) & 0x07E0F81F;
+                uint32 o = ((s * ka + d * ki) >> 5) & 0x07E0F81F;
+                row[x] = ColorSW(o | (o >> 16));
+            }
+        #endif
+        }
+    }
+
     // Put the saved scene in the frame, over what is there by alpha (0-255)
     bool restoreBackground(uint32 alpha) {
         if (!swSaved || swSavedSize != Core::width * Core::height) {

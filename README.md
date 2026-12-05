@@ -14,6 +14,16 @@ panel.
 > start and play, but OpenLara does not have all of their moves and vehicles
 > yet (see below).
 
+The app also runs on the Konsool, which is the same hardware. It is tested
+on the Tanmatsu only.
+
+## Installing
+
+Install OpenLara from the app repository in the badge's launcher, once
+[the pull request](https://github.com/Nicolai-Electronics/app-repository/pull/239)
+that adds it is merged. Or build it and put it on the badge yourself (see
+[Building](#building)). Then copy your game data to the SD card.
+
 ## Game data
 
 This repository and the app do not include any game data. OpenLara is an
@@ -166,6 +176,9 @@ change it in the game's options menu.
 A USB gamepad also works. It uses OpenLara's default gamepad layout, including
 both analog sticks.
 
+In the game picker, use the up and down arrows to choose, Enter (or the
+gamepad's A button) to start, and Esc or F1 to go back to the launcher.
+
 ## Known limitations
 
 - **Frame rate.** About 27 to 30 frames per second at 400×240, and about 10
@@ -192,7 +205,7 @@ If ESP-IDF is not in `~/.espressif`, write its paths to `.IDF_PATH` and
 `.IDF_TOOLS_PATH`.
 
 ```sh
-make build DEVICE=tanmatsu
+make build DEVICE=tanmatsu      # or DEVICE=konsool
 ```
 
 To put the app on a badge that is connected over USB:

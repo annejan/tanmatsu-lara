@@ -1,0 +1,55 @@
+version = 1
+
+# The Tanmatsu platform layer, build glue and app metadata.
+[[annotations]]
+path = ["main/**", "metadata/**", "README.md", "REUSE.toml", "components/openlara/CMakeLists.txt"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
+SPDX-License-Identifier = "MIT"
+
+# The SD card helper and the build scaffolding come from Nicolai Electronics'
+# tanmatsu-template, which is CC0-1.0.
+[[annotations]]
+path = [
+    "main/sdcard.c",
+    "main/sdcard.h",
+    "Makefile",
+    "CMakeLists.txt",
+    "env",
+    "esp_idf_project_configuration.json",
+    "dependencies.lock",
+    ".clang-format",
+    ".clangd",
+    ".gitignore",
+    "partition_tables/**",
+    "sdkconfigs/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["2024 Nicolai Electronics", "2026 Anne Jan Brouwer"]
+SPDX-License-Identifier = "CC0-1.0"
+
+# USB HID host for gamepads and keyboards. The sources carry their own SPDX headers.
+[[annotations]]
+path = "components/badge_hid/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2025 Badge.Team"
+SPDX-License-Identifier = "MIT"
+
+# OpenLara, by Timur "XProger" Gagiev: https://github.com/XProger/OpenLara
+[[annotations]]
+path = "components/openlara/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2018 Timur \"XProger\" Gagiev"
+SPDX-License-Identifier = "BSD-2-Clause"
+
+[[annotations]]
+path = "components/openlara/src/libs/stb_vorbis/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2017 Sean Barrett"
+SPDX-License-Identifier = "MIT OR Unlicense"
+
+[[annotations]]
+path = "components/openlara/src/libs/tinf/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2003 Joergen Ibsen"
+SPDX-License-Identifier = "Zlib"

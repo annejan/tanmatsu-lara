@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: BSD-2-Clause
 //
 // Puts OpenLara's software-rendered picture on the Tanmatsu panel.
 //
@@ -11,7 +11,8 @@
 // and handing it back to the driver flips to it instead of copying it.
 //
 // The approach follows TIC-80's Tanmatsu port (src/system/tanmatsu/display.c,
-// MIT licence), which worked out the no-copy path through esp_lcd_panel_dpi.c.
+// by the same author), which worked out the no-copy path through
+// esp_lcd_panel_dpi.c.
 
 #include "display.h"
 

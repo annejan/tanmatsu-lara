@@ -295,11 +295,12 @@ It is changed as follows:
 
 ## Licence
 
-The Tanmatsu port is MIT licensed. The other parts keep their own licences:
+The Tanmatsu port is licensed under BSD-2-Clause, the same licence as
+OpenLara. The other parts keep their own licences:
 
 | Part | Licence |
 |---|---|
-| Tanmatsu platform layer (`main/`, `metadata/`) | MIT |
+| Tanmatsu platform layer (`main/`, `metadata/`) | BSD-2-Clause |
 | OpenLara engine (`components/openlara/`) | BSD-2-Clause |
 | stb_vorbis | MIT or Unlicense |
 | tinf | Zlib |

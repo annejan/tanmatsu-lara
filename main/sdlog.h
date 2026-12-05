@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: BSD-2-Clause
 //
 // A copy of the log on the SD card. The P4 has no serial console on the
 // Tanmatsu, so this is the way to see what happened after a run: fetch the

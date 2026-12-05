@@ -1,11 +1,12 @@
 version = 1
 
-# The Tanmatsu platform layer, build glue and app metadata.
+# The Tanmatsu platform layer, build glue and app metadata. BSD-2-Clause, like
+# OpenLara itself. The root LICENSE file holds the full text for this part.
 [[annotations]]
-path = ["main/**", "metadata/**", "README.md", "REUSE.toml", "components/openlara/CMakeLists.txt"]
+path = ["main/**", "metadata/**", "README.md", "REUSE.toml", "LICENSE", "components/openlara/CMakeLists.txt"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
-SPDX-License-Identifier = "MIT"
+SPDX-License-Identifier = "BSD-2-Clause"
 
 # The build scaffolding comes from Nicolai Electronics' tanmatsu-template,
 # which is CC0-1.0.

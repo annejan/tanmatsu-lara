@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: BSD-2-Clause
 //
 // Tanmatsu app entry: bring up the badge, mount the SD card and run OpenLara
 // on its own thread with a large stack.

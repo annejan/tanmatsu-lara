@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: BSD-2-Clause
 //
 // The codec runs 16 bit stereo Philips I2S at 44100 Hz, which is exactly what
 // OpenLara's mixer produces, so the mixed frames go out unconverted. A task on

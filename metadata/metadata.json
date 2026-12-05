@@ -19,6 +19,7 @@
         "tanmatsu"
       ],
       "revision": 1,
+      "bsp_version": 2,
       "type": "appfs",
       "executable": "openlara.bin",
       "assets": []

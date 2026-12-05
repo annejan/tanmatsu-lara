@@ -9,7 +9,6 @@ idf_component_register(
 		"openlara_tanmatsu.cpp"
 		"display.c"
 		"audio.c"
-		"sdcard.c"
 	PRIV_REQUIRES
 		esp_lcd
 		esp_driver_ppa

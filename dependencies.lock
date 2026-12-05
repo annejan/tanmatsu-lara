@@ -1,7 +1,10 @@
 dependencies:
   badgeteam/badge-bsp:
-    component_hash: 9593f5240ceb4f6bb791326f28a2edd10295a766e4ced3aaafdf4eceb6437cf1
+    component_hash: 531b6d23619bb451c5e4226033559b9cab92c918103f99836db59fb75f5ffff9
     dependencies:
+    - name: idf
+      require: private
+      version: '>=5.5.1'
     - name: badgeteam/mch2022-rp2040
       registry_url: https://components.espressif.com
       require: private
@@ -30,9 +33,6 @@ dependencies:
       registry_url: https://components.espressif.com
       require: private
       version: =3.0.3
-    - name: idf
-      require: private
-      version: '>=6.0.2'
     - name: nicolaielectronics/bmi270
       registry_url: https://components.espressif.com
       require: private
@@ -46,7 +46,7 @@ dependencies:
       require: private
       rules:
       - if: target == esp32p4
-      version: =1.2.1
+      version: =2.0.1
     - name: nicolaielectronics/mpr121
       registry_url: https://components.espressif.com
       require: private
@@ -54,7 +54,7 @@ dependencies:
     - name: nicolaielectronics/ssd1619
       registry_url: https://components.espressif.com
       require: private
-      version: =1.0.0
+      version: =1.0.1
     - name: nicolaielectronics/tanmatsu_coprocessor
       registry_url: https://components.espressif.com
       require: private
@@ -75,7 +75,7 @@ dependencies:
     - esp32c3
     - esp32s3
     - esp32s31
-    version: 1.6.4
+    version: 2.0.3
   badgeteam/custom-certificates:
     component_hash: fe511ea8c8301bfc0a148d4458d5f2f3129ddc0d60c0fb4e8c720e256f7e73ce
     dependencies: []
@@ -358,7 +358,7 @@ dependencies:
       type: service
     version: 1.4.2
   nicolaielectronics/mipi_dsi_abstraction:
-    component_hash: a515731849b8491e10c468686b49c8df8775562f48201c2c98ca61d73c571f06
+    component_hash: a9cb05ccde623b8a349aed382abe8e4e7c4f8dd706cb73dac49b1e7402a4683d
     dependencies:
     - name: espressif/esp_lcd_ek79007
       registry_url: https://components.espressif.com
@@ -378,13 +378,13 @@ dependencies:
       version: =2.0.2~2
     - name: idf
       require: private
-      version: '>=6.0.2'
+      version: '>=5.5.1'
     source:
       registry_url: https://components.espressif.com
       type: service
     targets:
     - esp32p4
-    version: 1.2.1
+    version: 2.0.1
   nicolaielectronics/mpr121:
     component_hash: 93853032af10158cbb8714c9f487b1afec9f182b3826d95906d79704858f5b1b
     dependencies:
@@ -400,15 +400,15 @@ dependencies:
       type: service
     version: 0.0.2
   nicolaielectronics/ssd1619:
-    component_hash: d0bc0dd259e8ada2511f0dbf9f5a861cd2e81bdd0f0eb041ad647932cdc73650
+    component_hash: 2f1644e12d7a8a5c02575ce4a8527851c1394155d79d83613fcef2c270291e7f
     dependencies:
     - name: idf
       require: private
-      version: '>=6.0.2'
+      version: '>=5.5.1'
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 1.0.0
+    version: 1.0.1
   nicolaielectronics/tanmatsu-wifi:
     component_hash: d45332dc36d130eb70b6b33b3f5495ad15bab635b71def59674af3d1704da6f5
     dependencies:
@@ -494,6 +494,6 @@ direct_dependencies:
 - idf
 - nicolaielectronics/tanmatsu-wifi
 - robotman2412/pax-gfx
-manifest_hash: cfd84dace2b7647eba4aec9ae688aa763f9834e5094f6bb1456447bf16051fa9
+manifest_hash: d902e54f8ad5e035b0e5d2af5a61c98de255e77b5df826aa0d7812757b139929
 target: esp32p4
 version: 3.0.0

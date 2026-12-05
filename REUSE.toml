@@ -7,12 +7,10 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
 SPDX-License-Identifier = "MIT"
 
-# The SD card helper and the build scaffolding come from Nicolai Electronics'
-# tanmatsu-template, which is CC0-1.0.
+# The build scaffolding comes from Nicolai Electronics' tanmatsu-template,
+# which is CC0-1.0.
 [[annotations]]
 path = [
-    "main/sdcard.c",
-    "main/sdcard.h",
     "Makefile",
     "CMakeLists.txt",
     "env",

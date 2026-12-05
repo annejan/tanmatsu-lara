@@ -10,6 +10,7 @@ extern "C" {
 #include "bsp/display.h"
 #include "bsp/input.h"
 #include "bsp/power.h"
+#include "bsp/storage.h"
 #include "driver/gpio.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -17,7 +18,6 @@ extern "C" {
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
-#include "sdcard.h"
 #include "sdkconfig.h"
 #if CONFIG_PM_ENABLE
 #include "esp_pm.h"
@@ -32,6 +32,22 @@ static const char    CONTENT_DIR[] = "/sd/openlara";
 static QueueHandle_t input_queue  = nullptr;
 static TaskHandle_t  usb_task     = nullptr;
 static volatile bool usb_started  = false;
+
+// The BSP owns the SD card: bsp_device_initialize() already claimed its power
+// regulator, and it knows how to share the SDMMC controller with ESP-Hosted.
+// A card that was busy in the launcher a moment ago can need a second try.
+static esp_err_t mount_sd_card(void) {
+    esp_err_t err = ESP_FAIL;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        err = bsp_storage_mount(BSP_STORAGE_TYPE_SDCARD, "/sd");
+        if (err == ESP_OK) {
+            return ESP_OK;
+        }
+        ESP_LOGW(TAG, "SD mount attempt %d failed: %s", attempt + 1, esp_err_to_name(err));
+        vTaskDelay(pdMS_TO_TICKS(300));
+    }
+    return err;
+}
 
 static void* openlara_thread(void*) {
     return reinterpret_cast<void*>(static_cast<intptr_t>(openlara_run(CONTENT_DIR, input_queue)));
@@ -100,6 +116,8 @@ static void show_error_screen(const char* title, const char* detail) {
     pax_center_text(&buf, pax_col_rgb(220, 220, 220), PAX_FONT_DEFAULT, 14, cx, cy - 15, detail);
     pax_center_text(&buf, pax_col_rgb(150, 150, 150), PAX_FONT_DEFAULT, 14, cx, cy + 40, "Press ESC to exit");
     bsp_display_blit(0, 0, h_res, v_res, pax_buf_get_pixels(&buf));
+    // The blit copies the buffer in the background: keep it until the copy is done.
+    bsp_display_wait(1000);
 
     pax_buf_destroy(&buf);
     heap_caps_free(fb_mem);
@@ -138,10 +156,14 @@ extern "C" void app_main(void) {
     }
 #endif
 
-    err = sd_mount();
+    err = mount_sd_card();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "SD mount failed: %s", esp_err_to_name(err));
-        show_error_screen("SD card not found", "Insert an SD card with the game data and restart the app");
+        if (bsp_storage_get_status(BSP_STORAGE_TYPE_SDCARD) == BSP_STORAGE_STATUS_NOT_PRESENT) {
+            show_error_screen("SD card not found", "Insert an SD card with the game data and restart the app");
+        } else {
+            show_error_screen("Could not read the SD card", "The card must be FAT32. Restart the app to try again");
+        }
         wait_for_esc();
         bsp_device_restart_to_launcher();
         return;

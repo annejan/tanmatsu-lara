@@ -268,6 +268,9 @@ void display_present(const uint16_t* picture) {
     // For the driver's own buffers this writes the cache back and flips to the
     // buffer instead of copying it. Only the drawn band needs to go out.
     bsp_display_blit(0, offset_y, panel_width, offset_y + blit_height, draw_fb + offset_y * panel_width);
+    // A flip completes at once. A copy from the scratch buffer runs in the
+    // background, and the next frame must not draw into it before it is done.
+    bsp_display_wait(UINT32_MAX);
     last_flip_us = esp_timer_get_time();
 
     if (panel_fb_back != NULL) {

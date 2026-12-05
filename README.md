@@ -1,7 +1,7 @@
 # OpenLara for Tanmatsu
 
 [OpenLara](https://github.com/XProger/OpenLara), the open source engine for
-the classic Tomb Raider games, ported to the Tanmatsu badge (ESP32-P4) by
+the classic Tomb Raider games, ported to the Tanmatsu badge (ESP32-P4) from
 Nicolai Electronics and Badge.Team.
 
 This port runs the full OpenLara engine, not the cut-down GBA engine. The
@@ -10,20 +10,22 @@ the game. It renders at 400×240 in RGB565. The P4's Pixel Processing
 Accelerator (PPA) then scales the picture 2× and rotates it onto the 800×480
 panel.
 
-> **Status: early work in progress.** The firmware builds. It has not been
-> tested on a badge yet.
+> **Status: early work in progress.** The app starts on the badge and reads the
+> SD card. Gameplay is still being tested.
 
 ## Game data
 
-OpenLara is an engine only. It does not include any game data. You must use
-the files from your own copy of Tomb Raider (1996, PC version).
+This repository and the app do not include any game data. OpenLara is an
+engine only. You must use the files from your own copy of Tomb Raider. The
+steps below use the Steam releases. The GOG releases contain the same files.
 
 Copy the files to the SD card like this:
 
 ```
 /openlara/
-├── DATA/          ← the DATA folder of the PC game (*.PHD, TITLEH.PCX, ...)
-└── audio/1/       ← optional: music as track_02.ogg, track_03.ogg, ...
+├── DATA/          ← the level files (*.PHD), and TITLEH.PCX if you have it
+├── audio/1/       ← optional: the music, as Ogg Vorbis (see below for names)
+└── cache/         ← the app makes this: settings and savegames
 ```
 
 Music must be Ogg Vorbis. This build does not decode MP3.
@@ -31,12 +33,73 @@ Music must be Ogg Vorbis. This build does not decode MP3.
 The software renderer cannot show the cutscene videos, so the app skips them.
 You do not need the FMV folder.
 
-The app saves settings and savegames in `/openlara/cache/`.
+### From Tomb Raider (1996), the classic release
+
+This release runs the DOS game in DOSBox. The `DATA` folder is inside
+`GAME.GOG`, which is a raw CD image with 2352-byte sectors. Convert it to an
+ISO image, then extract `DATA` from it with 7-Zip:
+
+```sh
+cd "$HOME/.local/share/Steam/steamapps/common/Tomb Raider (I)"
+python3 - GAME.GOG /tmp/tr1.iso <<'EOF'
+import sys
+with open(sys.argv[1], "rb") as src, open(sys.argv[2], "wb") as dst:
+    while sector := src.read(2352):
+        dst.write(sector[16:16 + 2048])
+EOF
+7z x /tmp/tr1.iso DATA -o/path/to/sd/openlara
+```
+
+The music is in `02.mp3` to `10.mp3`. These names are CD track numbers.
+OpenLara finds CD tracks by a three-digit name, so convert them to `002.ogg`
+to `010.ogg`:
+
+```sh
+for n in 02 03 04 05 06 07 08 09 10; do
+    ffmpeg -i $n.mp3 -c:a libvorbis -q:a 4 /path/to/sd/openlara/audio/1/0$n.ogg
+done
+```
+
+This release has only these nine tracks: the title theme, the level ambience
+and a few others. Some music cues are silent.
+
+### From Tomb Raider I-III Remastered
+
+The Remastered release keeps the original level files next to its new HD
+assets. The levels in `1/DATA/*.PHD` are the classic ones with small fixes,
+and OpenLara loads them. OpenLara cannot use the HD assets: `TEX/`, `PIX/`,
+`FMV/` and the `.TRG`, `.PDP`, `.MAP` and `.TEX` files.
+
+`1/TRACKS/` has the full soundtrack as Ogg Vorbis. These names are OpenLara's
+own game track numbers, so they become `track_NN.ogg`. `TRACKS/EN/` has Lara's
+spoken lines in English. `DE/`, `FR/` and the other folders have the same
+lines in other languages.
+
+```sh
+R="$HOME/.local/share/Steam/steamapps/common/Tomb Raider I-III Remastered/1"
+SD=/path/to/sd/openlara
+mkdir -p "$SD/DATA" "$SD/audio/1"
+cp "$R"/DATA/*.PHD "$SD/DATA/"
+for f in "$R"/TRACKS/[0-9]*.OGG "$R"/TRACKS/EN/[0-9]*.OGG; do
+    n=$(basename "$f" .OGG)
+    cp "$f" "$SD/audio/1/track_$(printf %02d "$n").ogg"
+done
+```
+
+The Remastered release has no `TITLEH.PCX`, so the title screen has no
+picture. If you also have the classic release, copy its `DATA/TITLEH.PCX`.
+
+### Tomb Raider II and III
+
+These are not tested yet. Put only one game in `/openlara`: if
+`DATA/GYM.PHD` is there, the app starts Tomb Raider 1. For Tomb Raider III,
+OpenLara plays music only from `cdaudio.wad`, so the Remastered Ogg tracks do
+not play.
 
 ## Controls
 
 The built-in keyboard and a USB keyboard use OpenLara's PC layout. You can
-change it in the game's options menu. A USB gamepad also works.
+change it in the game's options menu.
 
 | Key | Action |
 |---|---|
@@ -99,6 +162,8 @@ It is changed as follows:
 - `core.h`: a new `__TANMATSU__` platform that uses the software renderer.
 - `gapi/sw.h`: the Tanmatsu uses 16-bit RGB565 colour.
 - `sound.h`: MP3 decoding is off for the Tanmatsu.
+- `inventory.h`: with the software renderer, the logo and cutscene videos are
+  skipped, and the title picture is copied straight into the framebuffer.
 - These files are removed because this port does not use them: the GBA
   engine (`src/fixed`), the platform ports, the GPU backends, the shaders and
   minimp3.

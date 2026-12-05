@@ -1,6 +1,7 @@
 {
   "name": "OpenLara",
-  "description": "OpenLara, the open source classic Tomb Raider engine, for Tanmatsu. Needs your own game data.",
+  "description": "The open source engine for the classic Tomb Raider games. Bring your own game data - copy it to /openlara on the SD card. Tomb Raider 1 plays. II and III play in part.",
+  "repository_url": "https://github.com/annejan/tanmatsu-lara",
   "categories": [
     "games"
   ],
@@ -10,19 +11,19 @@
     "32x32": "icon32.png",
     "64x64": "icon64.png"
   },
-  "author": "Anne Jan Brouwer",
-  "license_type": "MIT AND BSD-2-Clause",
+  "author": "Timur Gagiev (XProger) - Tanmatsu port by Anne Jan Brouwer",
+  "license_type": "MIT AND BSD-2-Clause AND Zlib",
   "license_file": "LICENSE",
   "application": [
     {
       "targets": [
-        "tanmatsu"
+        "tanmatsu",
+        "konsool"
       ],
       "revision": 1,
       "bsp_version": 2,
       "type": "appfs",
-      "executable": "openlara.bin",
-      "assets": []
+      "executable": "openlara.bin"
     }
   ]
 }

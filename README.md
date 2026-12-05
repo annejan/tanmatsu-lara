@@ -259,6 +259,20 @@ It is changed as follows:
   freed.
 - `gameflow.h`: Tomb Raider III plays Ogg music tracks if there are any,
   before it tries `cdaudio.wad`.
+- Fixes from open upstream pull requests:
+  [#539](https://github.com/XProger/OpenLara/pull/539) ledge hanging on stacked
+  rooms and steep ledges,
+  [#540](https://github.com/XProger/OpenLara/pull/540) the boulder chain
+  reaction and mutant egg crash in The Hive,
+  [#542](https://github.com/XProger/OpenLara/pull/542),
+  [#543](https://github.com/XProger/OpenLara/pull/543),
+  [#544](https://github.com/XProger/OpenLara/pull/544) and
+  [#546](https://github.com/XProger/OpenLara/pull/546) undefined behaviour
+  (muzzle flash position, enemy joint masks, uninitialised members),
+  [#545](https://github.com/XProger/OpenLara/pull/545) explosions out of view
+  over sectors with no floor, and
+  [#549](https://github.com/XProger/OpenLara/pull/549) a division by zero on
+  an empty inventory page.
 - These files are removed because this port does not use them: the GBA
   engine (`src/fixed`), the platform ports, the GPU backends, the shaders and
   minimp3.

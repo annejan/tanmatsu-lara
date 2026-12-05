@@ -182,9 +182,14 @@ namespace GAPI {
     // spans more than half the range overflows.
     #define SW_DEPTH_SHIFT 15
 
+    // x is 16.16 screen x, y the screen row, z 17.15 depth and l 16.16 light.
+    // w, u and v are 1/w, u/w and v/w for perspective-correct texturing. They
+    // are floats: in integers the small 1/w loses its slope to rounding, and
+    // the texture drifts by several texels.
     struct VertexSW {
-        int32 x, y, z, w;
-        int32 u, v, l;
+        int32 x, y, z;
+        float w, u, v;
+        int32 l;
 
         inline VertexSW operator + (const VertexSW &p) const {
             VertexSW ret;
@@ -212,24 +217,26 @@ namespace GAPI {
 
         inline VertexSW operator * (const int32 s) const {
             VertexSW ret;
+            float fs = float(s);
             ret.x = x * s;
             ret.y = y;
             ret.z = z * s;
-            ret.w = w * s;
-            ret.u = u * s;
-            ret.v = v * s;
+            ret.w = w * fs;
+            ret.u = u * fs;
+            ret.v = v * fs;
             ret.l = l * s;
             return ret;
         }
 
         inline VertexSW operator / (const int32 s) const {
             VertexSW ret;
+            float r = 1.0f / float(s);
             ret.x = x / s;
             ret.y = y;
             ret.z = z / s;
-            ret.w = w / s;
-            ret.u = u / s;
-            ret.v = v / s;
+            ret.w = w * r;
+            ret.u = u * r;
+            ret.v = v * r;
             ret.l = l / s;
             return ret;
         }
@@ -374,16 +381,17 @@ namespace GAPI {
     }
 
     inline void step(VertexSW &v, const VertexSW &d) {
-        //v.w += d.w;
+        v.w += d.w;
         v.u += d.u;
         v.v += d.v;
         v.l += d.l;
     }
 
     inline void step(VertexSW &v, const VertexSW &d, int32 count) {
-        //v.w += d.w * count;
-        v.u += d.u * count;
-        v.v += d.v * count;
+        float fc = float(count);
+        v.w += d.w * fc;
+        v.u += d.u * fc;
+        v.v += d.v * fc;
         v.l += d.l * count;
     }
 
@@ -391,6 +399,26 @@ namespace GAPI {
     const int uvDither[8] = {
         32768, 16384,           0, 49152,   // (xx yy) for (y & 1 == 0)
         49152,     0,       32768, 16384    // (xx yy) for (y & 1 == 1)
+    };
+
+    // Texture coordinates are perspective correct: a vertex carries u/w, v/w and
+    // 1/w, which are linear on screen. The true u and v are worked out every
+    // SW_SPAN pixels and stepped linearly in between, which costs one divide per
+    // span instead of one per pixel.
+    #define SW_SPAN_SHIFT 4
+    #define SW_SPAN       (1 << SW_SPAN_SHIFT)
+
+    // u and v in 16.16 texels at a point of a span
+    inline void spanUV(const VertexSW &S, float &u, float &v) {
+        float k = 65536.0f / S.w;
+        u = S.u * k;
+        v = S.v * k;
+    }
+
+    // 1/n for the length of a span, instead of an integer divide per line
+    const float swSpanRcp[SW_SPAN + 1] = {
+        0.0f, 1.0f, 1.0f / 2, 1.0f / 3, 1.0f / 4, 1.0f / 5, 1.0f / 6, 1.0f / 7, 1.0f / 8,
+        1.0f / 9, 1.0f / 10, 1.0f / 11, 1.0f / 12, 1.0f / 13, 1.0f / 14, 1.0f / 15, 1.0f / 16
     };
 
     // One variant per depth state, so the inner loop does not check flags per pixel
@@ -412,6 +440,7 @@ namespace GAPI {
             x1 = swClipRect.x;
         }
         if (x2 > swClipRect.z) x2 = swClipRect.z;
+        if (x1 >= x2) return;
 
         int32 i = y * Core::width;
 
@@ -419,42 +448,66 @@ namespace GAPI {
         const int *dithY = uvDither + ((y & 1) * 4);
     #endif
 
-        for (int x = i + x1; x < i + x2; x++) {
-            // Depth of this pixel, before stepping to the next one. Vertex depth
-            // is in [0, 0xFFFF << SW_DEPTH_SHIFT], and truncating interpolation
-            // stays between the ends of a span, so no clamp is needed.
-            uint32 z = uint32(S.z) >> SW_DEPTH_SHIFT;
-            S.z += dS.z;
+        int32 z = S.z, l = S.l;
+        float fu, fv;
+        spanUV(S, fu, fv);
 
-            if (TEST && z > swDepth[x]) { // GL_LEQUAL
-                step(S, dS);
-                continue;
-            }
+        int x   = i + x1;
+        int end = i + x2;
+        while (x < end) {
+            int32 n = end - x;
+            if (n > SW_SPAN) n = SW_SPAN;
 
-            {
-            #ifdef DITHER_FILTER
-                const int *dithX = dithY + (x & 1);
+            // u and v at the end of this span; each span starts from exact values,
+            // so stepping errors do not add up along the line
+            float fn = float(n);
+            S.u += dS.u * fn;
+            S.v += dS.v * fn;
+            S.w += dS.w * fn;
+            float fu2, fv2;
+            spanUV(S, fu2, fv2);
+            int32 u  = int32(fu);
+            int32 v  = int32(fv);
+            int32 du = int32((fu2 - fu) * swSpanRcp[n]);
+            int32 dv = int32((fv2 - fv) * swSpanRcp[n]);
 
-                uint32 u = uint32(S.u + dithX[0]) >> 16;
-                uint32 v = uint32(S.v + dithX[2]) >> 16;
-            #else
-                uint32 u = uint32(S.u) >> 16;
-                uint32 v = uint32(S.v) >> 16;
-            #endif
+            for (int spanEnd = x + n; x < spanEnd; x++) {
+                // Depth of this pixel, before stepping to the next one. Vertex depth
+                // is in [0, 0xFFFF << SW_DEPTH_SHIFT], and truncating interpolation
+                // stays between the ends of a span, so no clamp is needed.
+                uint32 zp = uint32(z) >> SW_DEPTH_SHIFT;
 
-                uint8 index = curTile->index[(v << 8) + u];
+                if (!TEST || zp <= swDepth[x]) { // GL_LEQUAL
+                #ifdef DITHER_FILTER
+                    const int *dithX = dithY + (x & 1);
+                    uint32 tu = (uint32(u + dithX[0]) >> 16) & 0xFF;
+                    uint32 tv = (uint32(v + dithX[2]) >> 16) & 0xFF;
+                #else
+                    // Masked, so rounding at a polygon edge cannot read outside the tile
+                    uint32 tu = (uint32(u) >> 16) & 0xFF;
+                    uint32 tv = (uint32(v) >> 16) & 0xFF;
+                #endif
 
-                if (index != 0) { // colour 0 is transparent, like an alpha test
-                    index = swLightmap[((S.l >> (16 + 3)) << 8) + index];
+                    uint8 index = curTile->index[(tv << 8) + tu];
 
-                    swColor[x] = swPalette[index];
-                    if (WRITE) {
-                        swDepth[x] = DepthSW(z);
+                    if (index != 0) { // colour 0 is transparent, like an alpha test
+                        index = swLightmap[((l >> (16 + 3)) << 8) + index];
+
+                        swColor[x] = swPalette[index];
+                        if (WRITE) {
+                            swDepth[x] = DepthSW(zp);
+                        }
                     }
                 }
+
+                z += dS.z;
+                l += dS.l;
+                u += du;
+                v += dv;
             }
 
-            step(S, dS);
+            fu = fu2;
+            fv = fv2;
         }
     }
 
@@ -662,17 +715,25 @@ namespace GAPI {
     #define SW_GUARD_Y 16384.0f
     #define SW_CLIP_MAX 16
 
-    inline int32 emitVertex(const ClipVertexSW &cv) {
+    inline int32 emitVertex(const ClipVertexSW &cv, bool colored) {
         float iw = 1.0f / cv.c.w;
         VertexSW result;
         // Clipping keeps these inside the band; the clamp only catches rounding
         result.x = int32(clamp(cv.c.x * iw, -SW_GUARD_X, SW_GUARD_X)) << 16;
         result.y = int32(clamp(cv.c.y * iw, -SW_GUARD_Y, SW_GUARD_Y));
         result.z = int32(uint32(clamp(cv.c.z * iw, 0.0f, 1.0f) * 65535.0f) << SW_DEPTH_SHIFT);
-        result.w = int32(cv.c.w) << 16;
-        result.u = cv.u;
-        result.v = cv.v;
         result.l = cv.l;
+        if (colored) {
+            // A flat colour index: a constant 1/w keeps it exact
+            result.w = 1.0f;
+            result.u = float(cv.u) * (1.0f / 65536.0f);
+            result.v = 0.0f;
+        } else {
+            float k  = iw * (1.0f / 65536.0f);
+            result.w = iw;
+            result.u = float(cv.u) * k;
+            result.v = float(cv.v) * k;
+        }
         return swVertices.push(result);
     }
 
@@ -795,7 +856,7 @@ namespace GAPI {
 
             if (!cut) {
                 for (int k = 0; k < count; k++) {
-                    swIndices.push(emitVertex(prim[k]));
+                    swIndices.push(emitVertex(prim[k], colored));
                 }
                 if (isTriangle) {
                     swTriangles.push(swIndices.length - 3);
@@ -833,7 +894,7 @@ namespace GAPI {
 
             int base = swVertices.length;
             for (int k = 0; k < n; k++) {
-                emitVertex(poly[k]);
+                emitVertex(poly[k], colored);
             }
             for (int k = 1; k + 1 < n; k++) {
                 swIndices.push(base);

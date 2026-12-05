@@ -10,8 +10,9 @@ the game. It renders at 400×240 in RGB565. The P4's Pixel Processing
 Accelerator (PPA) then scales the picture 2× and rotates it onto the 800×480
 panel.
 
-> **Status: early work in progress.** The app starts on the badge and reads the
-> SD card. Gameplay is still being tested.
+> **Status: work in progress.** Tomb Raider 1 plays. Tomb Raider II and III
+> start and play, but OpenLara does not have all of their moves and vehicles
+> yet (see below).
 
 ## Game data
 
@@ -23,10 +24,17 @@ Copy the files to the SD card like this:
 
 ```
 /openlara/
-├── DATA/          ← the level files (*.PHD), and TITLEH.PCX if you have it
+├── DATA/          ← Tomb Raider 1: the level files (*.PHD), and TITLEH.PCX if you have it
 ├── audio/1/       ← optional: the music, as Ogg Vorbis (see below for names)
-└── cache/         ← the app makes this: settings and savegames
+├── cache/         ← the app makes this: settings and savegames
+├── TR2/           ← optional: Tomb Raider II, with its own DATA/, audio/ and cache/
+├── TR3/           ← optional: Tomb Raider III
+└── log.txt        ← the app writes its log here (the previous one is log.old.txt)
 ```
+
+Tomb Raider 1 can also go in `/openlara/TR1/` instead. When the card holds
+more than one game, the app asks which one to start, and remembers the
+choice. With one game, it starts that game.
 
 Music must be Ogg Vorbis. This build does not decode MP3.
 
@@ -89,12 +97,49 @@ done
 The Remastered release has no `TITLEH.PCX`, so the title screen has no
 picture. If you also have the classic release, copy its `DATA/TITLEH.PCX`.
 
-### Tomb Raider II and III
+### Tomb Raider II
 
-These are not tested yet. Put only one game in `/openlara`: if
-`DATA/GYM.PHD` is there, the app starts Tomb Raider 1. For Tomb Raider III,
-OpenLara plays music only from `cdaudio.wad`, so the Remastered Ogg tracks do
-not play.
+From the classic Steam release `Tomb Raider (II)`: copy the level files, the
+sounds and the title picture from `data/`, and convert the music in `music/`
+to Ogg. These names are game track numbers.
+
+```sh
+T="$HOME/.local/share/Steam/steamapps/common/Tomb Raider (II)"
+SD=/path/to/sd/openlara/TR2
+mkdir -p "$SD/DATA" "$SD/audio/2"
+cp "$T"/data/*.[Tt][Rr]2 "$T/data/MAIN.SFX" "$T/data/TITLE.PCX" "$SD/DATA/"
+for f in "$T"/music/*.mp3; do
+    n=$(basename "$f" .mp3)
+    ffmpeg -i "$f" -c:a libvorbis -q:a 2 "$SD/audio/2/track_$(printf %02d "$n").ogg"
+done
+```
+
+OpenLara does not have the vehicles yet: the boat in Venice and the snowmobile.
+
+### Tomb Raider III
+
+From the classic Steam release `TombRaider (III)`: copy `data/`, `cuts/` and
+the pictures in `pix/`. Its music is in `audio/cdaudio.wad` (229 MB). This
+port can also play Ogg tracks by game track number, so the smaller tracks of
+the Remastered release (`3/TRACKS/`) can be used instead.
+
+```sh
+T="$HOME/.local/share/Steam/steamapps/common/TombRaider (III)"
+R="$HOME/.local/share/Steam/steamapps/common/Tomb Raider I-III Remastered/3/TRACKS"
+SD=/path/to/sd/openlara/TR3
+mkdir -p "$SD/DATA" "$SD/cuts" "$SD/pix" "$SD/audio/3"
+cp "$T"/data/*.TR2 "$T/data/MAIN.SFX" "$SD/DATA/"
+cp "$T"/cuts/*.TR2 "$SD/cuts/"
+cp "$T"/pix/*.BMP "$SD/pix/"
+for f in "$R"/[0-9]*.OGG; do
+    n=$(basename "$f" .OGG)
+    cp "$f" "$SD/audio/3/track_$(printf %02d "$n").ogg"
+done
+```
+
+OpenLara does not have the new moves of Tomb Raider III: crouch, crawl,
+sprint and monkey swing. Lara gets stuck early in the first level, where she
+must crouch under a branch.
 
 ## Controls
 
@@ -146,10 +191,11 @@ radio coprocessor, not the ESP32-P4.
 
 | File | Purpose |
 |---|---|
-| `main/main.cpp` | Starts the badge, mounts the SD card, runs the game thread |
+| `main/main.cpp` | Starts the badge, mounts the SD card, lets you choose a game, runs the game thread |
 | `main/openlara_tanmatsu.cpp` | Compiles the engine and supplies its OS hooks, input and game loop |
 | `main/display.c` | PPA scale and rotate into the panel's double-buffered framebuffers |
 | `main/audio.c` | Feeds OpenLara's 44.1 kHz stereo mixer to the codec from a task on core 1 |
+| `main/sdlog.c` | Copies the log to `/openlara/log.txt`, because the P4 has no serial console here |
 | `components/openlara/` | The OpenLara engine (header-only) |
 
 The approach in `display.c` follows the Tanmatsu port of
@@ -171,8 +217,18 @@ It is changed as follows:
 - `gapi/sw.h`: polygons are clipped at the near plane and at a guard band
   around the screen, instead of being dropped or having their corners clamped.
 - `ui.h`: the pickup models in the HUD get a fresh depth buffer.
+- `gapi/sw.h`: textures are perspective correct. The span is corrected every
+  16 pixels and interpolated in between, as Quake did.
 - `utils.h`: the content folder is listed once at start, so a missing music or
-  speech track does not cost hundreds of lookups on the SD card.
+  speech track does not cost hundreds of lookups on the SD card. The `TR1`,
+  `TR2` and `TR3` folders are left out of that list: they are other games.
+- `utils.h`: the log goes to the SD card too.
+- `format.h`: the software renderer also loads Tomb Raider II and III PC
+  levels (upstream allows only Tomb Raider 1). Their palette is scaled to
+  8 bits, flat-coloured faces use the 8-bit palette, and the 16-bit tiles are
+  freed.
+- `gameflow.h`: Tomb Raider III plays Ogg music tracks if there are any,
+  before it tries `cdaudio.wad`.
 - These files are removed because this port does not use them: the GBA
   engine (`src/fixed`), the platform ports, the GPU backends, the shaders and
   minimp3.

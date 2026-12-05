@@ -17,6 +17,7 @@ extern "C" {
 #include "esp_pthread.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
 #if CONFIG_PM_ENABLE
@@ -24,11 +25,15 @@ extern "C" {
 #endif
 }
 #include <pthread.h>
+#include <stdio.h>
+#include <sys/stat.h>
 #include "openlara_tanmatsu.h"
+#include "sdlog.h"
 #include "pax_gfx.h"
 
 static const char*   TAG          = "main";
 static const char    CONTENT_DIR[] = "/sd/openlara";
+static char          game_dir[64]  = "/sd/openlara";
 static QueueHandle_t input_queue  = nullptr;
 static TaskHandle_t  usb_task     = nullptr;
 static volatile bool usb_started  = false;
@@ -50,7 +55,7 @@ static esp_err_t mount_sd_card(void) {
 }
 
 static void* openlara_thread(void*) {
-    return reinterpret_cast<void*>(static_cast<intptr_t>(openlara_run(CONTENT_DIR, input_queue)));
+    return reinterpret_cast<void*>(static_cast<intptr_t>(openlara_run(game_dir, input_queue)));
 }
 
 static void usb_hid_host_task(void*) {
@@ -81,19 +86,21 @@ static void usb_hid_host_task(void*) {
     vTaskDelete(nullptr);
 }
 
-static void show_error_screen(const char* title, const char* detail) {
+// Draw a full-screen page with pax, upright for the panel's rotation.
+template <typename Draw>
+static void draw_screen(Draw draw) {
     size_t                     h_res = 0, v_res = 0;
     bsp_display_color_format_t color_fmt;
     bsp_display_endianness_t   endian;
     if (bsp_display_get_parameters(&h_res, &v_res, &color_fmt, &endian) != ESP_OK || h_res == 0 || v_res == 0) {
-        ESP_LOGE(TAG, "Failed to get display parameters for the error screen");
+        ESP_LOGE(TAG, "Failed to get the display parameters");
         return;
     }
 
     size_t buf_size = pax_buf_calc_size_dynamic((int)h_res, (int)v_res, PAX_BUF_16_565RGB);
     void*  fb_mem   = heap_caps_malloc(buf_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!fb_mem) {
-        ESP_LOGE(TAG, "Failed to allocate the error screen buffer");
+        ESP_LOGE(TAG, "Failed to allocate a screen buffer");
         return;
     }
 
@@ -109,18 +116,122 @@ static void show_error_screen(const char* title, const char* detail) {
     }
     pax_buf_set_orientation(&buf, orientation);
 
-    float cx = pax_buf_get_width(&buf) / 2.0f;
-    float cy = pax_buf_get_height(&buf) / 2.0f;
     pax_background(&buf, pax_col_rgb(0, 0, 0));
-    pax_center_text(&buf, pax_col_rgb(255, 80, 80), PAX_FONT_DEFAULT, 18, cx, cy - 50, title);
-    pax_center_text(&buf, pax_col_rgb(220, 220, 220), PAX_FONT_DEFAULT, 14, cx, cy - 15, detail);
-    pax_center_text(&buf, pax_col_rgb(150, 150, 150), PAX_FONT_DEFAULT, 14, cx, cy + 40, "Press ESC to exit");
+    draw(&buf, pax_buf_get_width(&buf) / 2.0f, pax_buf_get_height(&buf) / 2.0f);
     bsp_display_blit(0, 0, h_res, v_res, pax_buf_get_pixels(&buf));
     // The blit copies the buffer in the background: keep it until the copy is done.
     bsp_display_wait(1000);
 
     pax_buf_destroy(&buf);
     heap_caps_free(fb_mem);
+}
+
+static void show_error_screen(const char* title, const char* detail) {
+    draw_screen([&](pax_buf_t* buf, float cx, float cy) {
+        pax_center_text(buf, pax_col_rgb(255, 80, 80), PAX_FONT_DEFAULT, 18, cx, cy - 50, title);
+        pax_center_text(buf, pax_col_rgb(220, 220, 220), PAX_FONT_DEFAULT, 14, cx, cy - 15, detail);
+        pax_center_text(buf, pax_col_rgb(150, 150, 150), PAX_FONT_DEFAULT, 14, cx, cy + 40, "Press ESC to exit");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Choosing a game. Each game has its own folder, and so its own settings and
+// savegames: /openlara itself (Tomb Raider 1, the original layout), and
+// /openlara/TR1, /openlara/TR2 and /openlara/TR3.
+
+struct GameFolder {
+    char        path[64];
+    const char* name;
+};
+
+static bool file_exists(const char* dir, const char* file) {
+    char        path[128];
+    struct stat st;
+    snprintf(path, sizeof(path), "%s/%s", dir, file);
+    return stat(path, &st) == 0;  // FAT ignores case
+}
+
+static const char* detect_game(const char* dir) {
+    if (file_exists(dir, "DATA/GYM.PHD")) return "Tomb Raider";
+    if (file_exists(dir, "DATA/ASSAULT.TR2")) return "Tomb Raider II";
+    if (file_exists(dir, "DATA/JUNGLE.TR2")) return "Tomb Raider III";
+    return nullptr;
+}
+
+static int find_games(GameFolder* games, int max) {
+    static const char* const subdirs[] = {"", "/TR1", "/TR2", "/TR3"};
+    int                      count     = 0;
+    for (const char* sub : subdirs) {
+        if (count == max) break;
+        GameFolder& game = games[count];
+        snprintf(game.path, sizeof(game.path), "%s%s", CONTENT_DIR, sub);
+        game.name = detect_game(game.path);
+        if (game.name) count++;
+    }
+    return count;
+}
+
+static uint8_t load_last_game(void) {
+    nvs_handle_t nvs;
+    uint8_t      index = 0;
+    if (nvs_open("openlara", NVS_READONLY, &nvs) == ESP_OK) {
+        nvs_get_u8(nvs, "game", &index);
+        nvs_close(nvs);
+    }
+    return index;
+}
+
+static void save_last_game(uint8_t index) {
+    nvs_handle_t nvs;
+    if (nvs_open("openlara", NVS_READWRITE, &nvs) == ESP_OK) {
+        nvs_set_u8(nvs, "game", index);
+        nvs_commit(nvs);
+        nvs_close(nvs);
+    }
+}
+
+// Returns the chosen index, or -1 to go back to the launcher
+static int pick_game(const GameFolder* games, int count) {
+    int selected = load_last_game();
+    if (selected >= count) selected = 0;
+
+    for (;;) {
+        draw_screen([&](pax_buf_t* buf, float cx, float cy) {
+            float top = cy - 30.0f * count / 2.0f - 20.0f;
+            pax_center_text(buf, pax_col_rgb(255, 200, 80), PAX_FONT_DEFAULT, 18, cx, top - 40, "OpenLara");
+            for (int i = 0; i < count; i++) {
+                bool        on    = i == selected;
+                pax_col_t   color = on ? pax_col_rgb(255, 255, 255) : pax_col_rgb(130, 130, 130);
+                char        line[48];
+                snprintf(line, sizeof(line), on ? "> %s <" : "%s", games[i].name);
+                pax_center_text(buf, color, PAX_FONT_DEFAULT, 18, cx, top + 30.0f * i, line);
+            }
+            pax_center_text(buf, pax_col_rgb(150, 150, 150), PAX_FONT_DEFAULT, 14, cx, top + 30.0f * count + 30,
+                            "Up/down to choose, Enter to start, ESC to exit");
+        });
+
+        bsp_input_event_t event;
+        for (;;) {
+            if (xQueueReceive(input_queue, &event, portMAX_DELAY) != pdTRUE) continue;
+            if (event.type != INPUT_EVENT_TYPE_NAVIGATION || !event.args_navigation.state) continue;
+            bsp_input_navigation_key_t key = event.args_navigation.key;
+            if (key == BSP_INPUT_NAVIGATION_KEY_UP && selected > 0) {
+                selected--;
+                break;
+            }
+            if (key == BSP_INPUT_NAVIGATION_KEY_DOWN && selected + 1 < count) {
+                selected++;
+                break;
+            }
+            if (key == BSP_INPUT_NAVIGATION_KEY_RETURN || key == BSP_INPUT_NAVIGATION_KEY_GAMEPAD_A) {
+                save_last_game((uint8_t)selected);
+                return selected;
+            }
+            if (key == BSP_INPUT_NAVIGATION_KEY_ESC || key == BSP_INPUT_NAVIGATION_KEY_F1) {
+                return -1;
+            }
+        }
+    }
 }
 
 static void wait_for_esc(void) {
@@ -168,6 +279,24 @@ extern "C" void app_main(void) {
         bsp_device_restart_to_launcher();
         return;
     }
+
+    sdlog_start("/sd/openlara/log.txt", "/sd/openlara/log.old.txt");
+    ESP_LOGI(TAG, "OpenLara for Tanmatsu, built " __DATE__ " " __TIME__);
+
+    GameFolder games[4];
+    int        game_count = find_games(games, 4);
+    if (game_count > 1) {
+        int chosen = pick_game(games, game_count);
+        if (chosen < 0) {
+            bsp_device_restart_to_launcher();
+            return;
+        }
+        strlcpy(game_dir, games[chosen].path, sizeof(game_dir));
+    } else if (game_count == 1) {
+        strlcpy(game_dir, games[0].path, sizeof(game_dir));
+    }
+    // With no game found, openlara_run reports the missing data
+    ESP_LOGI(TAG, "Game folder %s", game_dir);
 
     esp_pthread_cfg_t thread_cfg = esp_pthread_get_default_config();
     thread_cfg.stack_size        = 64 * 1024;
@@ -221,5 +350,6 @@ extern "C" void app_main(void) {
             break;
     }
 
+    sdlog_stop();
     bsp_device_restart_to_launcher();
 }

@@ -1301,6 +1301,14 @@ namespace TR {
                     break;
                 case VER_TR3_PC  :
                 case VER_TR3_PSX :
+                #ifdef _OS_TANMATSU
+                    // Ogg tracks by game track number (as in the Remastered release),
+                    // before the 229 MB cdaudio.wad of the original
+                    sprintf(title, "track_%02d", track);
+                    if (checkTrack("audio/3/", title) || checkTrack("audio/", title)) {
+                        break;
+                    }
+                #endif
                     callback(Sound::openCDAudioWAD("audio/cdaudio.wad", track), userData);
                     return;
                 case VER_TR4_PC  :

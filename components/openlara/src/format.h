@@ -3212,8 +3212,10 @@ namespace TR {
             }
 
         #ifdef _GAPI_SW
-            ASSERT((version & VER_TR1_PC) == VER_TR1_PC);
-            if ((version & VER_TR1_PC) != VER_TR1_PC) {
+            // The software renderer draws from the 8-bit tiles, which only the
+            // PC versions have
+            if (version != VER_TR1_PC && version != VER_TR2_PC && version != VER_TR3_PC) {
+                ASSERT(false);
                 return;
             }
         #endif
@@ -4699,7 +4701,15 @@ namespace TR {
         }
 
         void prepare() {
+        #ifdef _GAPI_SW
+            // The 16-bit tiles of TR2 and TR3 are not used: free them
+            delete[] tiles16;
+            tiles16 = NULL;
+
+            if (version == VER_TR1_PC || version == VER_TR2_PC || version == VER_TR3_PC) {
+        #else
             if (version == VER_TR1_PC) {
+        #endif
             // DOS 6-bit -> 8-bit per component
                 ASSERT(palette);
                 Color24 *c = palette;
@@ -6528,7 +6538,13 @@ namespace TR {
                         return palette[texture & 0xFF];
                     #endif
                 case VER_TR2_PC  :
-                case VER_TR3_PC  : return palette32[(texture >> 8) & 0xFF];
+                case VER_TR3_PC  :
+                    #ifdef _GAPI_SW
+                        // The low byte is the index in the 8-bit palette
+                        return Color32(texture & 0xFF, 0, 0, 142);
+                    #else
+                        return palette32[(texture >> 8) & 0xFF];
+                    #endif
                 case VER_TR1_PSX : 
                 case VER_TR2_PSX : 
                 case VER_TR3_PSX : {

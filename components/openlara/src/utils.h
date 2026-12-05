@@ -64,6 +64,13 @@
     #define LOG(...) psvDebugScreenPrintf(__VA_ARGS__)
 #endif
 
+#ifdef _OS_TANMATSU
+    // To the console and the log file on the SD card (main/sdlog.c)
+    extern "C" int sdlog_printf(const char* format, ...);
+    #undef LOG
+    #define LOG(...) sdlog_printf(__VA_ARGS__)
+#endif
+
 #ifdef _OS_ANDROID
     #include <android/log.h>
     #undef LOG
@@ -2110,7 +2117,10 @@ public:
             if (entry->d_name[0] == '.' || len + strlen(entry->d_name) + 2 >= 255) continue;
             strcat(path, entry->d_name);
             if (entry->d_type == DT_DIR) {
-                if (strcmp(path, cacheDir) != 0 && strcasecmp(entry->d_name, "cache") != 0) {
+                // TR1/TR2/TR3 next to the original layout are other games
+                bool otherGame = len == strlen(contentDir) && strlen(entry->d_name) == 3 &&
+                                 strncasecmp(entry->d_name, "TR", 2) == 0 && entry->d_name[2] >= '1' && entry->d_name[2] <= '3';
+                if (!otherGame && strcmp(path, cacheDir) != 0 && strcasecmp(entry->d_name, "cache") != 0) {
                     strcat(path, "/");
                     readDirectory(path);
                 }

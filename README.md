@@ -166,6 +166,23 @@ change it in the game's options menu.
 A USB gamepad also works. It uses OpenLara's default gamepad layout, including
 both analog sticks.
 
+## Known limitations
+
+- **Frame rate.** About 30 frames per second at 400×240, and about 10 at the
+  full 800×480 (F3).
+- **Low-resolution menus and text.** The menus, subtitles and HUD are drawn
+  at the game's 400×240 and scaled up, so they look blocky. A possible fix:
+  draw the UI at 800×480 into a separate layer and combine it with the game
+  picture in the PPA (blend with a colour key).
+- **No cutscene videos.** The software renderer cannot play them, so the app
+  skips them.
+- **No MP3 music.** Convert the music to Ogg Vorbis.
+- **Tomb Raider II and III are not complete in OpenLara.** OpenLara does not
+  have the vehicles of Tomb Raider II, or the crouch, crawl, sprint and
+  monkey swing of Tomb Raider III. These are engine features: they are for
+  the [OpenLara](https://github.com/XProger/OpenLara) project, not for this
+  port.
+
 ## Building
 
 You need [ESP-IDF v6.0.2](https://docs.espressif.com/projects/esp-idf/en/v6.0.2/esp32p4/get-started/).

@@ -354,9 +354,14 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
     Core::height  = OPENLARA_HEIGHT;
     Core::defLang = 0;
 
+    // List the game files once; every "does this exist" is then answered from memory
+    Stream::init();
+    ESP_LOGI(TAG, "%d content files", Stream::fileList.length);
+
     TR::Version version = TR::getGameVersion();
     if (version == TR::VER_UNKNOWN) {
         ESP_LOGE(TAG, "No game data found in %s", content_dir);
+        Stream::deinit();
         heap_caps_free(picture);
         return OPENLARA_ERR_NO_DATA;
     }
@@ -371,6 +376,7 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
         // The title level could not be loaded
         ESP_LOGE(TAG, "Could not load the title level");
         Game::deinit();
+        Stream::deinit();
         heap_caps_free(picture);
         return OPENLARA_ERR_NO_DATA;
     }
@@ -440,6 +446,7 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
 
     audio_stop();
     Game::deinit();
+    Stream::deinit();
     heap_caps_free(picture);
     return OPENLARA_OK;
 }

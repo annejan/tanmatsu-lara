@@ -4,6 +4,10 @@
 #include <stdlib.h>
 #include <math.h>
 #include <float.h>
+#ifdef _OS_TANMATSU
+    #include <dirent.h>
+    #include <strings.h>
+#endif
 
 //#define TEST_SLOW_FIO
 
@@ -2092,6 +2096,37 @@ public:
         strcpy(path, contentDir);
         readDirectory(path);
     }
+#elif _OS_TANMATSU
+    // Lookups on the SD card are slow, and a missing music or speech track is
+    // looked for under hundreds of names. List the content once instead. The
+    // cache folder (settings, savegames) changes while playing, so skip it.
+    static void readDirectory(char* path) {
+        DIR *dir = opendir(path);
+        if (!dir) return;
+
+        size_t len = strlen(path);
+        struct dirent *entry;
+        while ((entry = readdir(dir)) != NULL) {
+            if (entry->d_name[0] == '.' || len + strlen(entry->d_name) + 2 >= 255) continue;
+            strcat(path, entry->d_name);
+            if (entry->d_type == DT_DIR) {
+                if (strcmp(path, cacheDir) != 0 && strcasecmp(entry->d_name, "cache") != 0) {
+                    strcat(path, "/");
+                    readDirectory(path);
+                }
+            } else {
+                fileList.push(StrUtils::copy(path + strlen(contentDir)));
+            }
+            path[len] = 0;
+        }
+        closedir(dir);
+    }
+
+    static void readFileList() {
+        char path[255];
+        strcpy(path, contentDir);
+        readDirectory(path);
+    }
 #else
     static void readFileList() {};
 #endif
@@ -2153,7 +2188,11 @@ public:
 
         if (fileList.length) {
             for (int i = 0; i < fileList.length; i++) {
+            #ifdef _OS_TANMATSU
+                if (strcasecmp(fileList[i], name) == 0) { // FAT ignores case, and TR2 asks for "data/"
+            #else
                 if (strcmp(fileList[i], name) == 0) {
+            #endif
                     return true;
                 }
             }

@@ -168,7 +168,11 @@ It is changed as follows:
   skipped, and the title picture is copied straight into the framebuffer.
 - `gapi/sw.h`: the depth buffer is on, with 16-bit depth over the full z
   range. Depth test and write follow the engine's render state.
+- `gapi/sw.h`: polygons are clipped at the near plane and at a guard band
+  around the screen, instead of being dropped or having their corners clamped.
 - `ui.h`: the pickup models in the HUD get a fresh depth buffer.
+- `utils.h`: the content folder is listed once at start, so a missing music or
+  speech track does not cost hundreds of lookups on the SD card.
 - These files are removed because this port does not use them: the GBA
   engine (`src/fixed`), the platform ports, the GPU backends, the shaders and
   minimp3.

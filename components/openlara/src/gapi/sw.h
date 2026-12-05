@@ -649,6 +649,78 @@ namespace GAPI {
         result.l = (255 - min(255, int32(lighting))) << 16;
     }
 
+    // A vertex in clip space with its interpolated attributes, before the
+    // perspective divide
+    struct ClipVertexSW {
+        vec4  c;
+        int32 u, v, l;
+    };
+
+    // Screen coordinates must stay inside a guard band. x is 16.16, so an edge
+    // delta must fit an int32; y is a plain integer and has more room.
+    #define SW_GUARD_X 8192.0f
+    #define SW_GUARD_Y 16384.0f
+    #define SW_CLIP_MAX 16
+
+    inline int32 emitVertex(const ClipVertexSW &cv) {
+        float iw = 1.0f / cv.c.w;
+        VertexSW result;
+        // Clipping keeps these inside the band; the clamp only catches rounding
+        result.x = int32(clamp(cv.c.x * iw, -SW_GUARD_X, SW_GUARD_X)) << 16;
+        result.y = int32(clamp(cv.c.y * iw, -SW_GUARD_Y, SW_GUARD_Y));
+        result.z = int32(uint32(clamp(cv.c.z * iw, 0.0f, 1.0f) * 65535.0f) << SW_DEPTH_SHIFT);
+        result.w = int32(cv.c.w) << 16;
+        result.u = cv.u;
+        result.v = cv.v;
+        result.l = cv.l;
+        return swVertices.push(result);
+    }
+
+    inline ClipVertexSW lerpClip(const ClipVertexSW &a, const ClipVertexSW &b, float t) {
+        ClipVertexSW r;
+        r.c = a.c + (b.c - a.c) * t;
+        r.u = a.u + int32(float(b.u - a.u) * t);
+        r.v = a.v + int32(float(b.v - a.v) * t);
+        r.l = a.l + int32(float(b.l - a.l) * t);
+        return r;
+    }
+
+    // Distance of a clip-space point to one of the clip planes; >= 0 is inside
+    enum { SW_PLANE_NEAR, SW_PLANE_LEFT, SW_PLANE_RIGHT, SW_PLANE_TOP, SW_PLANE_BOTTOM, SW_PLANE_COUNT };
+
+    inline float planeDistance(const vec4 &c, int plane) {
+        switch (plane) {
+            case SW_PLANE_NEAR   : return c.z;                  // z_ndc * w, 0 at the near plane
+            case SW_PLANE_LEFT   : return c.x + SW_GUARD_X * c.w;
+            case SW_PLANE_RIGHT  : return SW_GUARD_X * c.w - c.x;
+            case SW_PLANE_TOP    : return c.y + SW_GUARD_Y * c.w;
+            default              : return SW_GUARD_Y * c.w - c.y;
+        }
+    }
+
+    // Sutherland-Hodgman against one plane. Returns the new corner count, or 0
+    // when nothing is left (or, for a badly twisted quad, there is no room).
+    int clipPolygon(const ClipVertexSW *in, int n, ClipVertexSW *out, int plane) {
+        int m = 0;
+        for (int k = 0; k < n; k++) {
+            const ClipVertexSW &a = in[k];
+            const ClipVertexSW &b = in[(k + 1) % n];
+            float da = planeDistance(a.c, plane);
+            float db = planeDistance(b.c, plane);
+            if (da >= 0.0f) {
+                if (m == SW_CLIP_MAX) return 0;
+                out[m++] = a;
+            }
+            if ((da >= 0.0f) != (db >= 0.0f)) {
+                if (m == SW_CLIP_MAX) return 0;
+                out[m] = lerpClip(a, b, da / (da - db));
+                if (plane == SW_PLANE_NEAR) out[m].c.z = 0.0f;  // exactly on the plane, despite rounding
+                m++;
+            }
+        }
+        return m;
+    }
+
     bool transform(const Index *indices, const Vertex *vertices, int iStart, int iCount, int vStart) {
         swVertices.reset();
         swIndices.reset();
@@ -662,70 +734,112 @@ namespace GAPI {
         swMatrix = swMatrix * mViewProj * mModel;
 
         const bool colored = vertices[vStart + indices[iStart]].color.w == 142;
-        int vIndex = 0;
-        bool isTriangle = false;
 
-        for (int i = 0; i < iCount; i++) {
-            const Index  index   = indices[iStart + i];
-            const Vertex &vertex = vertices[vStart + index];
+        int i = 0;
+        while (i < iCount) {
+            // The loader splits a quad into two triangles with indices 012 023.
+            // The second 0 and 2 are skipped, to make it a quad again.
+            const bool isTriangle = vertices[vStart + indices[iStart + i]].normal.w == 1;
+            const int  count      = isTriangle ? 3 : 4;
+            const int  stride     = isTriangle ? 3 : 6;
+            if (i + stride > iCount) break;
+            const int  pick[4]    = { i, i + 1, i + 2, i + 5 };
+            i += stride;
 
-            vIndex++;
-
-            if (vIndex == 1) {
-                isTriangle = vertex.normal.w == 1;
-            } else {
-                if (vIndex == 4) { // loader splits quads to two triangles with indices 012[02]3, we ignore [02] to make it quad again!
-                    vIndex++;
-                    i++;
-                    continue;
+            // Position first, so that a primitive that is thrown away costs no lighting
+            ClipVertexSW prim[4];
+            bool tooFar = false;
+            int  inside = 0;
+            for (int k = 0; k < count; k++) {
+                const Vertex &vertex = vertices[vStart + indices[iStart + pick[k]]];
+                prim[k].c = swMatrix * vec4(vertex.coord.x, vertex.coord.y, vertex.coord.z, 1.0f);
+                if (prim[k].c.w > SW_MAX_DIST) {
+                    tooFar = true;
+                    break;
                 }
+                if (prim[k].c.z >= 0.0f) inside++;
             }
-
-            vec4 c;
-            c = swMatrix * vec4(vertex.coord.x, vertex.coord.y, vertex.coord.z, 1.0f);
-
-            if (c.w < 0.0f || c.w > SW_MAX_DIST) { // skip primitive
-                if (isTriangle) {
-                    i += 3 - vIndex;
-                } else {
-                    i += 6 - vIndex;
-                }
-                vIndex = 0;
+            if (tooFar || inside == 0) {
                 continue;
             }
 
-            c.x /= c.w;
-            c.y /= c.w;
-            c.z /= c.w;
-            c.x = clamp(c.x, -16384.0f, 16384.0f);
-            c.y = clamp(c.y, -16384.0f, 16384.0f);
-
-            VertexSW result;
-            result.x = int32(c.x) << 16;
-            result.y = int32(c.y);
-            result.z = int32(uint32(clamp(c.z, 0.0f, 1.0f) * 65535.0f) << SW_DEPTH_SHIFT);
-            result.w = int32(c.w);
-
-            if (colored) {
-                result.u = vertex.color.x << 16;
-                result.v = 0;
-            } else {
-                result.u = (vertex.texCoord.x << 16);// / result.w;
-                result.v = (vertex.texCoord.y << 16);// / result.w;
+            for (int k = 0; k < count; k++) {
+                const Vertex &vertex = vertices[vStart + indices[iStart + pick[k]]];
+                ClipVertexSW &cv = prim[k];
+                if (colored) {
+                    cv.u = vertex.color.x << 16;
+                    cv.v = 0;
+                } else {
+                    cv.u = vertex.texCoord.x << 16;
+                    cv.v = vertex.texCoord.y << 16;
+                }
+                // Light the original corners; a clipped corner gets a blend of them
+                VertexSW lit;
+                lit.l = ((vertex.light.x * ambient) >> 8);
+                applyLighting(lit, vertex, cv.c.w);
+                cv.l = lit.l;
             }
-            result.w = result.w << 16;
-            result.l = ((vertex.light.x * ambient) >> 8);
 
-            applyLighting(result, vertex, c.w);
+            // Which planes cut it. The near plane first: after it every w is
+            // positive, so the guard band planes mean what they say.
+            uint32 cut = (inside != count) ? (1 << SW_PLANE_NEAR) : 0;
+            for (int plane = SW_PLANE_LEFT; plane < SW_PLANE_COUNT; plane++) {
+                for (int k = 0; k < count; k++) {
+                    // Corners behind the near plane are cut away anyway
+                    if (prim[k].c.z >= 0.0f && planeDistance(prim[k].c, plane) < 0.0f) {
+                        cut |= 1 << plane;
+                        break;
+                    }
+                }
+            }
 
-            swIndices.push(swVertices.push(result));
+            if (!cut) {
+                for (int k = 0; k < count; k++) {
+                    swIndices.push(emitVertex(prim[k]));
+                }
+                if (isTriangle) {
+                    swTriangles.push(swIndices.length - 3);
+                } else {
+                    swQuads.push(swIndices.length - 4);
+                }
+                continue;
+            }
 
-            if (isTriangle && vIndex == 3) {
+            // Cut it off at the planes instead of dropping it, or clamping corners
+            // and bending its edges. A triangle cut by the near plane has up to
+            // four corners, a quad up to six (if it is not flat). Drawn as a fan.
+            ClipVertexSW bufA[SW_CLIP_MAX], bufB[SW_CLIP_MAX];
+            ClipVertexSW *poly = bufA, *next = bufB;
+            int n = count;
+            for (int k = 0; k < count; k++) poly[k] = prim[k];
+
+            for (int plane = SW_PLANE_NEAR; plane < SW_PLANE_COUNT && n >= 3; plane++) {
+                if (plane != SW_PLANE_NEAR) {
+                    // The near cut can push new corners out of the band
+                    bool out = false;
+                    for (int k = 0; k < n && !out; k++) {
+                        out = planeDistance(poly[k].c, plane) < 0.0f;
+                    }
+                    if (!out) continue;
+                } else if (!(cut & (1 << SW_PLANE_NEAR))) {
+                    continue;
+                }
+                n = clipPolygon(poly, n, next, plane);
+                swap(poly, next);
+            }
+            if (n < 3) {
+                continue;
+            }
+
+            int base = swVertices.length;
+            for (int k = 0; k < n; k++) {
+                emitVertex(poly[k]);
+            }
+            for (int k = 1; k + 1 < n; k++) {
+                swIndices.push(base);
+                swIndices.push(base + k);
+                swIndices.push(base + k + 1);
                 swTriangles.push(swIndices.length - 3);
-                vIndex = 0;
-            } else if (vIndex == 6) {
-                swQuads.push(swIndices.length - 4);
-                vIndex = 0;
             }
         }
 

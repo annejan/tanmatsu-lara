@@ -16,6 +16,9 @@ extern "C" {
 /// match the panel and centred.
 esp_err_t display_init(size_t width, size_t height);
 
+/// Change the size of the pictures display_present() gets, between frames.
+esp_err_t display_set_picture_size(size_t width, size_t height);
+
 /// Allocate a picture buffer that display_present() can hand to the PPA as-is.
 uint16_t* display_alloc_buffer(size_t width, size_t height);
 

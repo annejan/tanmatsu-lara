@@ -181,6 +181,11 @@ static InputKey scancode_to_key(uint32_t scancode) {
 
 static QueueHandle_t input_queue = nullptr;
 
+// Test switches on the coloured keys: F2 shows the frame rate, F3 switches
+// between the default and the full panel resolution.
+static bool show_fps          = true;
+static bool resolution_toggle = false;
+
 // Returns false when the player asked to leave.
 static bool poll_input(void) {
     bsp_input_event_t event;
@@ -200,6 +205,12 @@ static bool poll_input(void) {
                 bool                       state = event.args_navigation.state;
                 if (key == BSP_INPUT_NAVIGATION_KEY_F1 && state) {
                     return false;
+                }
+                if (key == BSP_INPUT_NAVIGATION_KEY_F2 && state) {
+                    show_fps = !show_fps;
+                }
+                if (key == BSP_INPUT_NAVIGATION_KEY_F3 && state) {
+                    resolution_toggle = true;  // applied between frames
                 }
                 if ((key == BSP_INPUT_NAVIGATION_KEY_VOLUME_UP || key == BSP_INPUT_NAVIGATION_KEY_VOLUME_DOWN) &&
                     state) {
@@ -268,6 +279,47 @@ static void poll_gamepad(void) {
 }
 
 // ---------------------------------------------------------------------------
+// Frame rate overlay
+
+// 3x5 glyphs, one row per nibble, most significant bit on the left
+static const uint8_t overlay_font[][5] = {
+    {7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 3, 1, 7}, {5, 5, 7, 1, 1},  // 0-4
+    {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 1, 1, 1}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7},  // 5-9
+    {0, 0, 0, 0, 2},                                                                      // .
+    {0, 5, 2, 5, 0},                                                                      // x
+    {0, 0, 0, 0, 0},                                                                      // space
+};
+
+static void draw_overlay(uint16_t* picture, int width, int height, const char* text) {
+    const int scale = width / 200;  // the same size on the panel at either resolution
+    const int cell  = 4 * scale;
+    int       len   = (int)strlen(text);
+    int       x0    = 2 * scale;
+    int       y0    = height - 7 * scale;
+    // Black backing, so the digits read on any background
+    for (int y = y0 - scale; y < y0 + 6 * scale && y < height; y++) {
+        for (int x = x0 - scale; x < x0 + len * cell && x < width; x++) {
+            picture[y * width + x] = 0;
+        }
+    }
+    for (int i = 0; i < len; i++) {
+        char c     = text[i];
+        int  glyph = (c >= '0' && c <= '9') ? c - '0' : (c == '.' ? 10 : (c == 'x' ? 11 : 12));
+        for (int row = 0; row < 5; row++) {
+            for (int col = 0; col < 3; col++) {
+                if (!(overlay_font[glyph][row] & (4 >> col))) continue;
+                for (int dy = 0; dy < scale; dy++) {
+                    uint16_t* out = picture + (y0 + row * scale + dy) * width + x0 + i * cell + col * scale;
+                    for (int dx = 0; dx < scale; dx++) {
+                        out[dx] = 0xFFE0;  // yellow
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Game loop
 
 static void make_dir(const char* path) {
@@ -291,9 +343,10 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
     if (display_init(OPENLARA_WIDTH, OPENLARA_HEIGHT) != ESP_OK) {
         return OPENLARA_ERR_DISPLAY;
     }
-    uint16_t* picture = display_alloc_buffer(OPENLARA_WIDTH, OPENLARA_HEIGHT);
+    // Big enough for either resolution
+    uint16_t* picture = display_alloc_buffer(OPENLARA_FULL_WIDTH, OPENLARA_FULL_HEIGHT);
     if (picture == nullptr) {
-        ESP_LOGE(TAG, "No memory for the %dx%d picture", OPENLARA_WIDTH, OPENLARA_HEIGHT);
+        ESP_LOGE(TAG, "No memory for the %dx%d picture", OPENLARA_FULL_WIDTH, OPENLARA_FULL_HEIGHT);
         return OPENLARA_ERR_MEMORY;
     }
 
@@ -330,6 +383,9 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
 
     int64_t fps_time   = esp_timer_get_time();
     int     fps_frames = 0;
+    int64_t shown_time   = fps_time;
+    int     shown_frames = 0;
+    char    fps_text[24] = "";
 
     while (!Core::isQuit) {
         if (!poll_input()) {
@@ -341,15 +397,38 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
             Game::stopChannel(sample);
         }
 
+        if (resolution_toggle) {
+            resolution_toggle = false;
+            bool full     = Core::width != OPENLARA_FULL_WIDTH;
+            Core::width   = full ? OPENLARA_FULL_WIDTH : OPENLARA_WIDTH;
+            Core::height  = full ? OPENLARA_FULL_HEIGHT : OPENLARA_HEIGHT;
+            GAPI::resize();  // depth buffer for the new size
+            GAPI::swColor = picture;
+            display_set_picture_size(Core::width, Core::height);
+            shown_time   = esp_timer_get_time();
+            shown_frames = 0;
+            fps_text[0]  = 0;
+        }
+
         if (Game::update()) {
             Game::render();
+            if (show_fps && fps_text[0]) {
+                draw_overlay(picture, Core::width, Core::height, fps_text);
+            }
             display_present(picture);
             fps_frames++;
+            shown_frames++;
         } else {
             vTaskDelay(1);
         }
 
         int64_t now = esp_timer_get_time();
+        if (now - shown_time >= 1000000) {
+            snprintf(fps_text, sizeof(fps_text), "%.1f %dx%d", shown_frames * 1000000.0 / double(now - shown_time),
+                     Core::width, Core::height);
+            shown_time   = now;
+            shown_frames = 0;
+        }
         if (now - fps_time >= 5000000) {
             ESP_LOGI(TAG, "%.1f fps, free internal %u, PSRAM %u", fps_frames * 1000000.0 / double(now - fps_time),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),

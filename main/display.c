@@ -91,6 +91,39 @@ esp_err_t display_init(size_t width, size_t height) {
         ESP_LOGW(TAG, "Panel is big-endian, colours will be wrong");
     }
 
+    size_t panel_bytes = panel_width * panel_height * sizeof(uint16_t);
+
+    if (bsp_display_get_panel(&panel_handle) == ESP_OK &&
+        esp_lcd_dpi_panel_get_frame_buffer(panel_handle, 2, (void**)&panel_fb, (void**)&panel_fb_back) == ESP_OK &&
+        panel_fb != NULL) {
+        // Nothing but us writes these, so the letterbox is painted only when the
+        // picture size changes (display_set_picture_size).
+    } else {
+        ESP_LOGW(TAG, "No direct framebuffer access, drawing into a scratch buffer and blitting");
+        panel_fb      = NULL;
+        panel_fb_back = NULL;
+        scratch       = heap_caps_aligned_calloc(BUFFER_ALIGNMENT, 1, panel_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (scratch == NULL) {
+            ESP_LOGE(TAG, "No memory for the scratch buffer");
+            return ESP_ERR_NO_MEM;
+        }
+    }
+
+    ppa_client_config_t ppa_config = {
+        .oper_type             = PPA_OPERATION_SRM,
+        .max_pending_trans_num = 1,
+    };
+    if (ppa_register_client(&ppa_config, &ppa_client) != ESP_OK) {
+        ESP_LOGW(TAG, "No PPA client, scaling and rotating on the CPU instead");
+        ppa_client = NULL;
+    }
+
+    ESP_LOGI(TAG, "Panel %ux%u, %s%s", (unsigned)panel_width, (unsigned)panel_height, ppa_client ? "PPA" : "CPU",
+             panel_fb_back ? ", double buffered" : "");
+    return display_set_picture_size(width, height);
+}
+
+esp_err_t display_set_picture_size(size_t width, size_t height) {
     pic_width  = width;
     pic_height = height;
 
@@ -138,42 +171,19 @@ esp_err_t display_init(size_t width, size_t height) {
     offset_x    = (panel_width - blit_width) / 2;
     offset_y    = (panel_height - blit_height) / 2;
 
+
+    // The letterbox changes with the size, so paint both buffers black again.
     size_t panel_bytes = panel_width * panel_height * sizeof(uint16_t);
-
-    if (bsp_display_get_panel(&panel_handle) == ESP_OK &&
-        esp_lcd_dpi_panel_get_frame_buffer(panel_handle, 2, (void**)&panel_fb, (void**)&panel_fb_back) == ESP_OK &&
-        panel_fb != NULL) {
-        // Nothing but us writes these, so the letterbox is painted once.
-        memset(panel_fb, 0, panel_bytes);
-        esp_cache_msync(panel_fb, panel_bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
-        if (panel_fb_back != NULL) {
-            memset(panel_fb_back, 0, panel_bytes);
-            esp_cache_msync(panel_fb_back, panel_bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
-        }
-    } else {
-        ESP_LOGW(TAG, "No direct framebuffer access, drawing into a scratch buffer and blitting");
-        panel_fb      = NULL;
-        panel_fb_back = NULL;
-        scratch       = heap_caps_aligned_calloc(BUFFER_ALIGNMENT, 1, panel_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (scratch == NULL) {
-            ESP_LOGE(TAG, "No memory for the scratch buffer");
-            return ESP_ERR_NO_MEM;
+    uint16_t* buffers[3] = {panel_fb, panel_fb_back, scratch};
+    for (int i = 0; i < 3; i++) {
+        if (buffers[i] != NULL) {
+            memset(buffers[i], 0, panel_bytes);
+            esp_cache_msync(buffers[i], panel_bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
         }
     }
 
-    ppa_client_config_t ppa_config = {
-        .oper_type             = PPA_OPERATION_SRM,
-        .max_pending_trans_num = 1,
-    };
-    if (ppa_register_client(&ppa_config, &ppa_client) != ESP_OK) {
-        ESP_LOGW(TAG, "No PPA client, scaling and rotating on the CPU instead");
-        ppa_client = NULL;
-    }
-
-    ESP_LOGI(TAG, "Panel %ux%u, picture %ux%u at %ux as %ux%u at %u,%u, %s%s", (unsigned)panel_width,
-             (unsigned)panel_height, (unsigned)pic_width, (unsigned)pic_height, (unsigned)scale, (unsigned)blit_width,
-             (unsigned)blit_height, (unsigned)offset_x, (unsigned)offset_y, ppa_client ? "PPA" : "CPU",
-             panel_fb_back ? ", double buffered" : "");
+    ESP_LOGI(TAG, "Picture %ux%u at %ux as %ux%u at %u,%u", (unsigned)pic_width, (unsigned)pic_height, (unsigned)scale,
+             (unsigned)blit_width, (unsigned)blit_height, (unsigned)offset_x, (unsigned)offset_y);
     return ESP_OK;
 }
 

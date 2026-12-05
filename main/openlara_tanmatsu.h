@@ -6,13 +6,16 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 
-// Software render size. 400x240 scales exactly 2x to the 800x480 panel.
+// Software render sizes. 400x240 scales exactly 2x to the 800x480 panel and
+// is the default. The full panel resolution can be switched on while playing.
 #ifndef OPENLARA_WIDTH
 #define OPENLARA_WIDTH 400
 #endif
 #ifndef OPENLARA_HEIGHT
 #define OPENLARA_HEIGHT 240
 #endif
+#define OPENLARA_FULL_WIDTH  800
+#define OPENLARA_FULL_HEIGHT 480
 
 enum {
     OPENLARA_OK          = 0,

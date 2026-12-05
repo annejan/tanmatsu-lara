@@ -1726,6 +1726,9 @@ struct Inventory {
         // The software rasterizer only draws 8-bit tiles, so draw the RGBA title picture straight
         // into the framebuffer: nearest-neighbour scaled, aspect kept, letterboxed.
         if (background[0] && background[0]->memory) {
+            // Run the pending target clear now; it would otherwise wipe this
+            // picture at the first draw call after it.
+            Core::validateRenderState();
             Texture *tex  = background[0];
             int     srcW  = max(1, int(tex->origWidth  * cropW));
             int     srcH  = max(1, int(tex->origHeight * cropH));

@@ -115,6 +115,8 @@ change it in the game's options menu.
 | 5 / 9 | Quick save / quick load |
 | Volume keys | Speaker volume |
 | F1 | Back to the launcher |
+| F2 | Show or hide the frame rate |
+| F3 | Switch between 400×240 and the full 800×480 resolution |
 
 A USB gamepad also works. It uses OpenLara's default gamepad layout, including
 both analog sticks.
@@ -164,6 +166,9 @@ It is changed as follows:
 - `sound.h`: MP3 decoding is off for the Tanmatsu.
 - `inventory.h`: with the software renderer, the logo and cutscene videos are
   skipped, and the title picture is copied straight into the framebuffer.
+- `gapi/sw.h`: the depth buffer is on, with 16-bit depth over the full z
+  range. Depth test and write follow the engine's render state.
+- `ui.h`: the pickup models in the HUD get a fresh depth buffer.
 - These files are removed because this port does not use them: the GBA
   engine (`src/fixed`), the platform ports, the GPU backends, the shaders and
   minimp3.

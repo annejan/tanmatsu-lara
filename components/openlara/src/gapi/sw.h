@@ -174,6 +174,13 @@ namespace GAPI {
     ColorSW *swColor;
     DepthSW *swDepth;
     short4  swClipRect;
+    bool    swDepthTest  = true;
+    bool    swDepthWrite = true;
+
+    // Depth is interpolated in 17.15 fixed point. With 16 fraction bits a depth
+    // near 1.0 does not fit an int32, and the difference across an edge that
+    // spans more than half the range overflows.
+    #define SW_DEPTH_SHIFT 15
 
     struct VertexSW {
         int32 x, y, z, w;
@@ -237,10 +244,13 @@ namespace GAPI {
         LOG("Renderer : %s\n", "Software");
         LOG("Version  : %s\n", "0.1");
         swDepth = NULL;
+        swDepthTest  = true;
+        swDepthWrite = true;
     }
 
     void deinit() {
         delete[] swDepth;
+        swDepth = NULL;
         swVertices.clear();
         swIndices.clear();
         swTriangles.clear();
@@ -249,7 +259,8 @@ namespace GAPI {
 
     void resize() {
         delete[] swDepth;
-        //swDepth = new DepthSW[Core::width * Core::height];
+        swDepth = new DepthSW[Core::width * Core::height];
+        memset(swDepth, 0xFF, Core::width * Core::height * sizeof(DepthSW));
     }
 
     inline mat4::ProjRange getProjRange() {
@@ -291,8 +302,8 @@ namespace GAPI {
             memset(swColor, 0x00, Core::width * Core::height * sizeof(ColorSW));
         }
 
-        if (depth) {
-            //memset(swDepth, 0xFF, Core::width * Core::height * sizeof(DepthSW));
+        if (depth && swDepth) {
+            memset(swDepth, 0xFF, Core::width * Core::height * sizeof(DepthSW));
         }
     }
 
@@ -307,9 +318,13 @@ namespace GAPI {
         swClipRect.w = Core::active.viewport.w - s.y;
     }
 
-    void setDepthTest(bool enable) {}
+    void setDepthTest(bool enable) {
+        swDepthTest = enable;
+    }
 
-    void setDepthWrite(bool enable) {}
+    void setDepthWrite(bool enable) {
+        swDepthWrite = enable;
+    }
 
     void setColorWrite(bool r, bool g, bool b, bool a) {}
 
@@ -378,6 +393,8 @@ namespace GAPI {
         49152,     0,       32768, 16384    // (xx yy) for (y & 1 == 1)
     };
 
+    // One variant per depth state, so the inner loop does not check flags per pixel
+    template <bool TEST, bool WRITE>
     void drawLine(const VertexSW &L, const VertexSW &R, int32 y) {
         int32 x1 = L.x >> 16;
         int32 x2 = R.x >> 16;
@@ -403,11 +420,18 @@ namespace GAPI {
     #endif
 
         for (int x = i + x1; x < i + x2; x++) {
+            // Depth of this pixel, before stepping to the next one. Vertex depth
+            // is in [0, 0xFFFF << SW_DEPTH_SHIFT], and truncating interpolation
+            // stays between the ends of a span, so no clamp is needed.
+            uint32 z = uint32(S.z) >> SW_DEPTH_SHIFT;
             S.z += dS.z;
 
-            DepthSW z = DepthSW(uint32(S.z) >> 16);
+            if (TEST && z > swDepth[x]) { // GL_LEQUAL
+                step(S, dS);
+                continue;
+            }
 
-            {//if (swDepth[x] >= z) {
+            {
             #ifdef DITHER_FILTER
                 const int *dithX = dithY + (x & 1);
 
@@ -420,11 +444,13 @@ namespace GAPI {
 
                 uint8 index = curTile->index[(v << 8) + u];
 
-                if (index != 0) {
+                if (index != 0) { // colour 0 is transparent, like an alpha test
                     index = swLightmap[((S.l >> (16 + 3)) << 8) + index];
 
                     swColor[x] = swPalette[index];
-                    //swDepth[x] = z;
+                    if (WRITE) {
+                        swDepth[x] = DepthSW(z);
+                    }
                 }
             }
 
@@ -432,7 +458,8 @@ namespace GAPI {
         }
     }
 
-    void drawPart(const VertexSW &a, const VertexSW &b, const VertexSW &c, const VertexSW &d) {
+    template <bool TEST, bool WRITE>
+    void drawPartT(const VertexSW &a, const VertexSW &b, const VertexSW &c, const VertexSW &d) {
         VertexSW L, R, dL, dR;
         int32 minY, maxY;
 
@@ -462,13 +489,25 @@ namespace GAPI {
         if (maxY > swClipRect.w) maxY = swClipRect.w;
 
         for (int y = minY; y < maxY; y++) {
-            drawLine(L, R, y);
+            drawLine<TEST, WRITE>(L, R, y);
             L.x += dL.x;
             L.z += dL.z;
             R.x += dR.x;
             R.z += dR.z;
             step(L, dL);
             step(R, dR);
+        }
+    }
+
+    void drawPart(const VertexSW &a, const VertexSW &b, const VertexSW &c, const VertexSW &d) {
+        const bool test  = swDepthTest  && swDepth;
+        const bool write = swDepthWrite && swDepth;
+        if (test) {
+            if (write) drawPartT<true,  true >(a, b, c, d);
+            else       drawPartT<true,  false>(a, b, c, d);
+        } else {
+            if (write) drawPartT<false, true >(a, b, c, d);
+            else       drawPartT<false, false>(a, b, c, d);
         }
     }
 
@@ -617,7 +656,9 @@ namespace GAPI {
         swQuads.reset();
 
         mat4 swMatrix;
-        swMatrix.viewport(0.0f, (float)Core::height, (float)Core::width, -(float)Core::height, 0.0f, 1.0f);
+        // Identity on z: the projection already gives z in [0, 1] (PROJ_ZERO_POS),
+        // and a [0, 1] viewport would squeeze it into [0.5, 1], half the depth range.
+        swMatrix.viewport(0.0f, (float)Core::height, (float)Core::width, -(float)Core::height, -1.0f, 1.0f);
         swMatrix = swMatrix * mViewProj * mModel;
 
         const bool colored = vertices[vStart + indices[iStart]].color.w == 142;
@@ -662,7 +703,7 @@ namespace GAPI {
             VertexSW result;
             result.x = int32(c.x) << 16;
             result.y = int32(c.y);
-            result.z = uint32(clamp(c.z, 0.0f, 1.0f) * 65535.0f) << 16;
+            result.z = int32(uint32(clamp(c.z, 0.0f, 1.0f) * 65535.0f) << SW_DEPTH_SHIFT);
             result.w = int32(c.w);
 
             if (colored) {

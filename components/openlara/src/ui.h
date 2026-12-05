@@ -826,6 +826,11 @@ namespace UI {
 
         Core::setDepthTest(true);
         Core::setDepthWrite(true);
+    #ifdef _GAPI_SW
+        // Nothing clears depth after the world on this backend, and the models
+        // must not be tested against it. Only cleared while a pickup is shown.
+        GAPI::clear(false, true);
+    #endif
 
         for (int i = 0; i < pickups.length; i++) {
             const PickupItem &item = pickups[i];

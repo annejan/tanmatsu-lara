@@ -168,8 +168,10 @@ both analog sticks.
 
 ## Known limitations
 
-- **Frame rate.** About 30 frames per second at 400×240, and about 10 at the
-  full 800×480 (F3).
+- **Frame rate.** About 27 to 30 frames per second at 400×240, and about 10
+  at the full 800×480 (F3). Drawing the pixels takes most of the time: each
+  one reads and writes depth and colour in PSRAM. Every 5 seconds the log
+  (`/openlara/log.txt`) shows where the frame time goes.
 - **Low-resolution menus and text.** The menus, subtitles and HUD are drawn
   at the game's 400×240 and scaled up, so they look blocky. A possible fix:
   draw the UI at 800×480 into a separate layer and combine it with the game
@@ -210,7 +212,7 @@ radio coprocessor, not the ESP32-P4.
 |---|---|
 | `main/main.cpp` | Starts the badge, mounts the SD card, lets you choose a game, runs the game thread |
 | `main/openlara_tanmatsu.cpp` | Compiles the engine and supplies its OS hooks, input and game loop |
-| `main/display.c` | PPA scale and rotate into the panel's double-buffered framebuffers |
+| `main/display.c` | PPA scale and rotate into the panel's double-buffered framebuffers, from a task on core 1 while the game draws the next frame |
 | `main/audio.c` | Feeds OpenLara's 44.1 kHz stereo mixer to the codec from a task on core 1 |
 | `main/sdlog.c` | Copies the log to `/openlara/log.txt`, because the P4 has no serial console here |
 | `components/openlara/` | The OpenLara engine (header-only) |
@@ -235,11 +237,22 @@ It is changed as follows:
   around the screen, instead of being dropped or having their corners clamped.
 - `ui.h`: the pickup models in the HUD get a fresh depth buffer.
 - `gapi/sw.h`: textures are perspective correct. The span is corrected every
-  16 pixels and interpolated in between, as Quake did.
+  16 pixels and interpolated in between, as Quake did. One divide serves two
+  span ends, and the texture coordinates are kept inside the texture.
+- `gapi/sw.h`: faster. Back faces and primitives off the screen are culled
+  before lighting, lighting skips lights out of reach, palette and lightmap
+  are one table, and small divides for depth and light use a table of
+  reciprocals.
+- `gapi/sw.h`, `inventory.h`: the in-game inventory shows the scene behind
+  it in grey, as on the other renderers. The game draws into two pictures in
+  turn; a frame that does not clear the screen starts from the last one.
+- `level.h`: with the software renderer, a room seen through more than one
+  portal is drawn once.
 - `utils.h`: the content folder is listed once at start, so a missing music or
   speech track does not cost hundreds of lookups on the SD card. The `TR1`,
   `TR2` and `TR3` folders are left out of that list: they are other games.
-- `utils.h`: the log goes to the SD card too.
+- `utils.h`, `core.h`: the log goes to the SD card too, without the engine's
+  frame rate line every second.
 - `format.h`: the software renderer also loads Tomb Raider II and III PC
   levels (upstream allows only Tomb Raider 1). Their palette is scaled to
   8 bits, flat-coloured faces use the 8-bit palette, and the 16-bit tiles are

@@ -343,12 +343,18 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
     if (display_init(OPENLARA_WIDTH, OPENLARA_HEIGHT) != ESP_OK) {
         return OPENLARA_ERR_DISPLAY;
     }
-    // Big enough for either resolution
-    uint16_t* picture = display_alloc_buffer(OPENLARA_FULL_WIDTH, OPENLARA_FULL_HEIGHT);
-    if (picture == nullptr) {
-        ESP_LOGE(TAG, "No memory for the %dx%d picture", OPENLARA_FULL_WIDTH, OPENLARA_FULL_HEIGHT);
+    // Two pictures, big enough for either resolution: the game draws one while
+    // the other is scaled onto the panel
+    uint16_t* pictures[2] = {display_alloc_buffer(OPENLARA_FULL_WIDTH, OPENLARA_FULL_HEIGHT),
+                             display_alloc_buffer(OPENLARA_FULL_WIDTH, OPENLARA_FULL_HEIGHT)};
+    if (pictures[0] == nullptr || pictures[1] == nullptr) {
+        ESP_LOGE(TAG, "No memory for the %dx%d pictures", OPENLARA_FULL_WIDTH, OPENLARA_FULL_HEIGHT);
+        heap_caps_free(pictures[0]);
+        heap_caps_free(pictures[1]);
         return OPENLARA_ERR_MEMORY;
     }
+    int       current = 0;
+    uint16_t* picture = pictures[current];
 
     Core::width   = OPENLARA_WIDTH;
     Core::height  = OPENLARA_HEIGHT;
@@ -362,7 +368,8 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
     if (version == TR::VER_UNKNOWN) {
         ESP_LOGE(TAG, "No game data found in %s", content_dir);
         Stream::deinit();
-        heap_caps_free(picture);
+        heap_caps_free(pictures[0]);
+        heap_caps_free(pictures[1]);
         return OPENLARA_ERR_NO_DATA;
     }
 
@@ -377,7 +384,8 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
         ESP_LOGE(TAG, "Could not load the title level");
         Game::deinit();
         Stream::deinit();
-        heap_caps_free(picture);
+        heap_caps_free(pictures[0]);
+        heap_caps_free(pictures[1]);
         return OPENLARA_ERR_NO_DATA;
     }
 
@@ -392,6 +400,9 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
     int64_t shown_time   = fps_time;
     int     shown_frames = 0;
     char    fps_text[24] = "";
+
+    // Where the frame time goes, in microseconds, summed over the log period
+    int64_t prof_update = 0, prof_render = 0, prof_overlay = 0, prof_present = 0;
 
     while (!Core::isQuit) {
         if (!poll_input()) {
@@ -408,20 +419,39 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
             bool full     = Core::width != OPENLARA_FULL_WIDTH;
             Core::width   = full ? OPENLARA_FULL_WIDTH : OPENLARA_WIDTH;
             Core::height  = full ? OPENLARA_FULL_HEIGHT : OPENLARA_HEIGHT;
-            GAPI::resize();  // depth buffer for the new size
-            GAPI::swColor = picture;
+            display_present_wait();  // the present task reads the old size
+            GAPI::resize();          // depth buffer for the new size
+            GAPI::swColor      = picture;
+            GAPI::swColorPrev  = nullptr;  // the old frame has the old size
+            GAPI::swColorStale = false;
             display_set_picture_size(Core::width, Core::height);
             shown_time   = esp_timer_get_time();
             shown_frames = 0;
             fps_text[0]  = 0;
         }
 
+        int64_t t0 = esp_timer_get_time();
         if (Game::update()) {
+            int64_t t1 = esp_timer_get_time();
             Game::render();
+            int64_t t2 = esp_timer_get_time();
+            GAPI::swFreshen();  // a frame that drew nothing still shows the last one
             if (show_fps && fps_text[0]) {
                 draw_overlay(picture, Core::width, Core::height, fps_text);
             }
-            display_present(picture);
+            int64_t t3 = esp_timer_get_time();
+            display_present_async(picture);
+            // Draw the next frame into the other picture while this one goes out
+            GAPI::swColorPrev  = picture;
+            current            = 1 - current;
+            picture            = pictures[current];
+            GAPI::swColor      = picture;
+            GAPI::swColorStale = true;
+            int64_t t4 = esp_timer_get_time();
+            prof_update += t1 - t0;
+            prof_render += t2 - t1;
+            prof_overlay += t3 - t2;
+            prof_present += t4 - t3;
             fps_frames++;
             shown_frames++;
         } else {
@@ -439,14 +469,28 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
             ESP_LOGI(TAG, "%.1f fps, free internal %u, PSRAM %u", fps_frames * 1000000.0 / double(now - fps_time),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+            if (fps_frames > 0) {
+                // Per frame, in milliseconds. Transform and raster are part of render.
+                double n   = fps_frames;
+                double mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 1000.0;
+                ESP_LOGI(TAG, "ms/frame: update %.2f render %.2f (transform %.2f raster %.2f) overlay %.2f present %.2f; %.0f prims %.0f draws",
+                         prof_update / 1000.0 / n, prof_render / 1000.0 / n, GAPI::swProfTransform / mhz / n,
+                         GAPI::swProfRaster / mhz / n, prof_overlay / 1000.0 / n, prof_present / 1000.0 / n,
+                         GAPI::swProfPrims / n, GAPI::swProfCalls / n);
+            }
+            prof_update = prof_render = prof_overlay = prof_present = 0;
+            GAPI::swProfTransform = GAPI::swProfRaster = 0;
+            GAPI::swProfPrims = GAPI::swProfCalls = 0;
             fps_time   = now;
             fps_frames = 0;
         }
     }
 
+    display_present_wait();
     audio_stop();
     Game::deinit();
     Stream::deinit();
-    heap_caps_free(picture);
+    heap_caps_free(pictures[0]);
+    heap_caps_free(pictures[1]);
     return OPENLARA_OK;
 }

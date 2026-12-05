@@ -26,6 +26,7 @@
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 static char const TAG[] = "display";
@@ -210,7 +211,7 @@ static void present_cpu(const uint16_t* picture, uint16_t* target, size_t stride
     }
 }
 
-void display_present(const uint16_t* picture) {
+static void present_now(const uint16_t* picture) {
     if (picture == NULL || pic_width == 0) {
         return;
     }
@@ -288,4 +289,53 @@ void display_present(const uint16_t* picture) {
         panel_fb           = panel_fb_back;
         panel_fb_back      = previous;
     }
+}
+
+// The present task: it scales, rotates and flips one picture while the game
+// renders the next one. On core 1 below the audio task, which can preempt it
+// during the short busy wait for a flip to settle.
+static TaskHandle_t       present_task    = NULL;
+static SemaphoreHandle_t  present_idle    = NULL;
+static const uint16_t*    present_picture = NULL;
+
+static void present_task_entry(void* arg) {
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        present_now(present_picture);
+        xSemaphoreGive(present_idle);
+    }
+}
+
+void display_present_async(const uint16_t* picture) {
+    if (present_task == NULL) {
+        present_idle = xSemaphoreCreateBinary();
+        if (present_idle == NULL ||
+            xTaskCreatePinnedToCore(present_task_entry, "openlara-present", 4096, NULL, 8, &present_task, 1) != pdPASS) {
+            ESP_LOGW(TAG, "No present task, presenting on the caller's thread");
+            if (present_idle != NULL) {
+                vSemaphoreDelete(present_idle);
+                present_idle = NULL;
+            }
+            present_task = NULL;
+            present_now(picture);
+            return;
+        }
+        xSemaphoreGive(present_idle);
+    }
+
+    xSemaphoreTake(present_idle, portMAX_DELAY);  // the previous picture is done
+    present_picture = picture;
+    xTaskNotifyGive(present_task);
+}
+
+void display_present_wait(void) {
+    if (present_idle != NULL) {
+        xSemaphoreTake(present_idle, portMAX_DELAY);
+        xSemaphoreGive(present_idle);
+    }
+}
+
+void display_present(const uint16_t* picture) {
+    display_present_async(picture);
+    display_present_wait();
 }

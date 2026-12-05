@@ -2564,6 +2564,13 @@ struct Level : IGame {
     }
 
     virtual void getVisibleRooms(RoomDesc *roomsList, int &roomsCount, int from, int to, const vec4 &viewPort, bool water, int count = 0) {
+    #ifdef _GAPI_SW
+        // Rooms are listed once (below), so the list no longer caps the walk:
+        // the same 255 visits as before
+        static int visits;
+        if (count == 0) visits = 0;
+        if (++visits > 255) return;
+    #endif
         if (roomsCount >= 255 || count > 16) {
             //ASSERT(false);
             return;
@@ -2574,8 +2581,32 @@ struct Level : IGame {
         if (Core::pass == Core::passCompose && water && waterCache && from != TR::NO_ROOM && (level.rooms[from].flags.water ^ level.rooms[to].flags.water))
             waterCache->setVisible(from, to);
 
-        room.flags.visible = true;
-        roomsList[roomsCount++] = RoomDesc(to, viewPort);
+    #ifdef _GAPI_SW
+        // Reached again through another portal: draw it once, through the
+        // union of both views, instead of transforming it twice
+        if (room.flags.visible) {
+            int slot = -1;
+            for (int i = 0; i < roomsCount; i++) {
+                if (roomsList[i].index == to) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot >= 0) {
+                vec4 &p = roomsList[slot].portal;
+                p.x = min(p.x, viewPort.x);
+                p.y = min(p.y, viewPort.y);
+                p.z = max(p.z, viewPort.z);
+                p.w = max(p.w, viewPort.w);
+            } else {
+                roomsList[roomsCount++] = RoomDesc(to, viewPort);
+            }
+        } else
+    #endif
+        {
+            room.flags.visible = true;
+            roomsList[roomsCount++] = RoomDesc(to, viewPort);
+        }
 
         vec4 clipPort;
         for (int i = 0; i < room.portalsCount; i++) {

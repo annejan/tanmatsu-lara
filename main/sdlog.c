@@ -24,9 +24,12 @@ static int sdlog_vprintf(const char* format, va_list args) {
     if (log_file != NULL && log_lock != NULL && xSemaphoreTake(log_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
         if (log_file != NULL) {
             vfprintf(log_file, format, copy);
-            // On the card at once, so the last lines before a crash survive
             fflush(log_file);
-            fsync(fileno(log_file));
+            // Errors and warnings on the card at once, so the last ones before a
+            // crash survive. Not every line: a sync can take milliseconds.
+            if (format[0] == 'E' || format[0] == 'W') {
+                fsync(fileno(log_file));
+            }
         }
         xSemaphoreGive(log_lock);
     }

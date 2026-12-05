@@ -3,6 +3,10 @@
 
 #include "core.h"
 
+#ifdef _OS_TANMATSU
+    #include "esp_cpu.h"
+#endif
+
 #define PROFILE_MARKER(title)
 #define PROFILE_LABEL(id, name, label)
 #define PROFILE_TIMING(time)
@@ -50,6 +54,15 @@ namespace GAPI {
     ColorSW swPaletteWater[256];
     ColorSW swPaletteGray[256];
     uint8   swGradient[256];
+
+    // swPalette[swLightmap[i]] in one table, so a pixel costs one dependent
+    // load less. One table per palette and shading, built when first used.
+    // One 96 KB block, so it goes to PSRAM and not into the scarce internal RAM.
+    ColorSW *swLit;
+    ColorSW *swLitBlock;
+    bool    swLitBuilt[3][2];
+    void    updateLit();
+    void    freeBackground();
     Tile8   *curTile;
 
     uint8 ambient;
@@ -186,6 +199,23 @@ namespace GAPI {
     // w, u and v are 1/w, u/w and v/w for perspective-correct texturing. They
     // are floats: in integers the small 1/w loses its slope to rounding, and
     // the texture drifts by several texels.
+    // Division by a small integer as a multiply: floor(2^32 / n) and 1 / n.
+    // The integer quotient rounds toward zero like '/', or one unit nearer to
+    // zero, so stepping never passes the end of an edge or a span (a light
+    // value below 0 would read outside the lightmap). Only for depth and light:
+    // x keeps the exact '/', because an exact quotient one unit short puts an
+    // edge on the pixel before, and two polygons that work out their shared
+    // edge in different ways then leave a crack between them.
+    #define SW_RCP_MAX 1024
+    uint32 swRcpI[SW_RCP_MAX];
+    float  swRcpF[SW_RCP_MAX];
+
+    inline int32 swDivRcp(int32 x, uint32 k) {
+        uint32 ax = x < 0 ? uint32(-x) : uint32(x);
+        int32  q  = int32((uint64(ax) * k) >> 32);
+        return x < 0 ? -q : q;
+    }
+
     struct VertexSW {
         int32 x, y, z;
         float w, u, v;
@@ -230,6 +260,19 @@ namespace GAPI {
 
         inline VertexSW operator / (const int32 s) const {
             VertexSW ret;
+            int32 as = s < 0 ? -s : s;
+            if (as >= 2 && as < SW_RCP_MAX) {
+                uint32 k = swRcpI[as];
+                float  r = s < 0 ? -swRcpF[as] : swRcpF[as];
+                ret.x = x / s;
+                ret.z = s < 0 ? -swDivRcp(z, k) : swDivRcp(z, k);
+                ret.l = s < 0 ? -swDivRcp(l, k) : swDivRcp(l, k);
+                ret.y = y;
+                ret.w = w * r;
+                ret.u = u * r;
+                ret.v = v * r;
+                return ret;
+            }
             float r = 1.0f / float(s);
             ret.x = x / s;
             ret.y = y;
@@ -253,9 +296,22 @@ namespace GAPI {
         swDepth = NULL;
         swDepthTest  = true;
         swDepthWrite = true;
+        for (uint32 n = 2; n < SW_RCP_MAX; n++) {
+            swRcpI[n] = uint32((uint64(1) << 32) / n);
+            swRcpF[n] = 1.0f / float(n);
+        }
+    }
+
+    void freeLitTables() {
+        delete[] swLitBlock;
+        swLitBlock = NULL;
+        memset(swLitBuilt, 0, sizeof(swLitBuilt));
+        swLit = NULL;
     }
 
     void deinit() {
+        freeLitTables();
+        freeBackground();
         delete[] swDepth;
         swDepth = NULL;
         swVertices.clear();
@@ -304,8 +360,81 @@ namespace GAPI {
 
     void waitVBlank() {}
 
+    // The platform can render into two pictures in turn, so the one just
+    // shown is presented while the next is drawn. A frame that draws without
+    // clearing first (the in-game inventory over the frozen scene) must start
+    // from the last frame: swColorPrev is that frame, and swColorStale says
+    // swColor does not hold it yet. swFreshen copies it before the first draw.
+    ColorSW *swColorPrev;
+    bool    swColorStale;
+
+    void swFreshen() {
+        if (swColorStale) {
+            swColorStale = false;
+            if (swColorPrev && swColorPrev != swColor) {
+                memcpy(swColor, swColorPrev, Core::width * Core::height * sizeof(ColorSW));
+            }
+        }
+    }
+
+    // The scene behind the in-game inventory. The GPU backends render it into a
+    // texture and blur it; here it is the frame itself, saved grey and dimmed
+    // when the inventory opens, and copied into each inventory frame.
+    ColorSW *swSaved;
+    int     swSavedSize;
+
+    void saveBackground() {
+    #ifdef COLOR_FMT_565
+        int size = Core::width * Core::height;
+        if (swSavedSize != size) {
+            delete[] swSaved;
+            swSaved     = new ColorSW[size];
+            swSavedSize = size;
+        }
+        for (int i = 0; i < size; i++) {
+            uint32 c = swColor[i];
+            uint32 r = (c >> 11) << 3, g = ((c >> 5) & 0x3F) << 2, b = (c & 0x1F) << 3;
+            uint32 y = ((r * 77 + g * 150 + b * 29) >> 8) * 3 >> 2;  // grey, at 3/4
+            swSaved[i] = CONV_COLOR(y, y, y);
+        }
+    #endif
+    }
+
+    // Put the saved scene in the frame, over what is there by alpha (0-255)
+    bool restoreBackground(uint32 alpha) {
+        if (!swSaved || swSavedSize != Core::width * Core::height) {
+            return false;
+        }
+        if (alpha >= 255) {
+            memcpy(swColor, swSaved, swSavedSize * sizeof(ColorSW));
+            swColorStale = false;  // all of it is written
+        } else {
+            swFreshen();
+        #ifdef COLOR_FMT_565
+            // Blend 565 in one multiply: spread green into the upper half
+            // word, so the three fields have room for 5 bits of alpha
+            uint32 a = alpha >> 3, ia = 32 - a;
+            for (int i = 0; i < swSavedSize; i++) {
+                uint32 s = swSaved[i], d = swColor[i];
+                s = (s | (s << 16)) & 0x07E0F81F;
+                d = (d | (d << 16)) & 0x07E0F81F;
+                uint32 c = ((s * a + d * ia) >> 5) & 0x07E0F81F;
+                swColor[i] = ColorSW(c | (c >> 16));
+            }
+        #endif
+        }
+        return true;
+    }
+
+    void freeBackground() {
+        delete[] swSaved;
+        swSaved     = NULL;
+        swSavedSize = 0;
+    }
+
     void clear(bool color, bool depth) {
         if (color) {
+            swColorStale = false;
             memset(swColor, 0x00, Core::width * Core::height * sizeof(ColorSW));
         }
 
@@ -415,6 +544,21 @@ namespace GAPI {
         v = S.v * k;
     }
 
+    // A span end, ready for the pixel loop. Textures start on a whole texel,
+    // and the perspective divide in float lands a few millionths off: below
+    // it, the truncation picks the texel before, which belongs to a
+    // neighbouring texture (a line of wrong colour along a polygon edge). A
+    // bias of 1/4096 texel, well above the float error and far too small to
+    // move any texel inside a texture, puts it back. The clamp keeps it inside
+    // the tile: the & 0xFF in the pixel loop would wrap a value below 0 to the
+    // far side. Points between two clamped ends stay inside too.
+    #define SW_UV_BIAS 16.0f
+    #define SW_UV_MAX  (256.0f * 65536.0f - 1.0f)
+    inline float clampUV(float t) {
+        t += SW_UV_BIAS;
+        return t < 0.0f ? 0.0f : (t > SW_UV_MAX ? SW_UV_MAX : t);
+    }
+
     // 1/n for the length of a span, instead of an integer divide per line
     const float swSpanRcp[SW_SPAN + 1] = {
         0.0f, 1.0f, 1.0f / 2, 1.0f / 3, 1.0f / 4, 1.0f / 5, 1.0f / 6, 1.0f / 7, 1.0f / 8,
@@ -428,7 +572,9 @@ namespace GAPI {
         int32 x2 = R.x >> 16;
 
         int32 f = x2 - x1;
-        if (f == 0) return;
+        // Nothing to draw, or all of it left or right of the clip rectangle:
+        // no divide for it
+        if (f <= 0 || x2 <= swClipRect.x || x1 >= swClipRect.z) return;
 
         VertexSW dS = (R - L) / f;
         VertexSW S  = L;
@@ -449,11 +595,35 @@ namespace GAPI {
     #endif
 
         int32 z = S.z, l = S.l;
-        float fu, fv;
-        spanUV(S, fu, fv);
+        const ColorSW *lit = swLit;
 
         int x   = i + x1;
         int end = i + x2;
+
+        // u and v are worked out at each span end. One divide serves two
+        // points: with k = 1 / (wa * wb), 1 / wa is wb * k and 1 / wb is wa * k.
+        // So the start and the first span end share one, then each next pair
+        // of span ends.
+        float fu, fv;                 // at x
+        float nextU = 0.0f, nextV = 0.0f;
+        bool  haveNext = false;       // the end of the current span is known
+        {
+            int32 n = end - x;
+            if (n > SW_SPAN) n = SW_SPAN;
+            float fn = float(n);
+            float w1 = S.w + dS.w * fn;
+            float u1 = S.u + dS.u * fn;
+            float v1 = S.v + dS.v * fn;
+            float k  = 65536.0f / (S.w * w1);
+            float k0 = w1 * k;
+            float k1 = S.w * k;
+            fu = clampUV(S.u * k0);
+            fv = clampUV(S.v * k0);
+            nextU = clampUV(u1 * k1);
+            nextV = clampUV(v1 * k1);
+            haveNext = true;
+        }
+
         while (x < end) {
             int32 n = end - x;
             if (n > SW_SPAN) n = SW_SPAN;
@@ -465,7 +635,31 @@ namespace GAPI {
             S.v += dS.v * fn;
             S.w += dS.w * fn;
             float fu2, fv2;
-            spanUV(S, fu2, fv2);
+            if (haveNext) {
+                fu2 = nextU;
+                fv2 = nextV;
+                haveNext = false;
+            } else {
+                // This span end and the next one with one divide
+                int32 n2 = end - (x + n);
+                if (n2 > SW_SPAN) n2 = SW_SPAN;
+                if (n2 > 0) {
+                    float fn2 = float(n2);
+                    float w2  = S.w + dS.w * fn2;
+                    float k   = 65536.0f / (S.w * w2);
+                    float ka  = w2 * k;
+                    float kb  = S.w * k;
+                    fu2 = clampUV(S.u * ka);
+                    fv2 = clampUV(S.v * ka);
+                    nextU = clampUV((S.u + dS.u * fn2) * kb);
+                    nextV = clampUV((S.v + dS.v * fn2) * kb);
+                    haveNext = true;
+                } else {
+                    spanUV(S, fu2, fv2);
+                    fu2 = clampUV(fu2);
+                    fv2 = clampUV(fv2);
+                }
+            }
             int32 u  = int32(fu);
             int32 v  = int32(fv);
             int32 du = int32((fu2 - fu) * swSpanRcp[n]);
@@ -491,9 +685,7 @@ namespace GAPI {
                     uint8 index = curTile->index[(tv << 8) + tu];
 
                     if (index != 0) { // colour 0 is transparent, like an alpha test
-                        index = swLightmap[((l >> (16 + 3)) << 8) + index];
-
-                        swColor[x] = swPalette[index];
+                        swColor[x] = lit[((l >> (16 + 3)) << 8) + index];
                         if (WRITE) {
                             swDepth[x] = DepthSW(zp);
                         }
@@ -516,17 +708,17 @@ namespace GAPI {
         VertexSW L, R, dL, dR;
         int32 minY, maxY;
 
+        minY = a.y;
+        maxY = c.y;
+
+        if (maxY < swClipRect.y || minY >= swClipRect.w) return;
+
         int32 f = c.y - a.y;
         dL = (c - a) / f;
         dR = (d - b) / f;
 
         L = a;
         R = b;
-
-        minY = a.y;
-        maxY = c.y;
-
-        if (maxY < swClipRect.y || minY >= swClipRect.w) return;
 
         if (minY < swClipRect.y) {
             minY = swClipRect.y - minY;
@@ -681,15 +873,22 @@ namespace GAPI {
     }
 
     void applyLighting(VertexSW &result, const Vertex &vertex, float depth) {
-        vec3 coord  = vec3(float(vertex.coord.x), float(vertex.coord.y), float(vertex.coord.z));
-        vec3 normal = vec3(float(vertex.normal.x), float(vertex.normal.y), float(vertex.normal.z)).normal();
         float lighting = 0.0f;
-        for (int i = 0; i < lightsCount; i++) {
-            LightSW &light = lightsRel[i];
-            vec3 dir = (light.pos - coord) * light.radius;
-            float att = dir.length2();
-            float lum = normal.dot(dir / sqrtf(att));
-            lighting += (max(0.0f, lum) * max(0.0f, 1.0f - att)) * light.intensity;
+        if (lightsCount > 0) {
+            vec3  coord  = vec3(float(vertex.coord.x), float(vertex.coord.y), float(vertex.coord.z));
+            vec3  normal = vec3(float(vertex.normal.x), float(vertex.normal.y), float(vertex.normal.z));
+            float n2     = normal.length2();
+            for (int i = 0; i < lightsCount; i++) {
+                LightSW &light = lightsRel[i];
+                vec3  dir = (light.pos - coord) * light.radius;
+                float att = dir.length2();
+                // Out of reach, or facing away: no light, and no square root
+                if (att >= 1.0f) continue;
+                float d = normal.dot(dir);
+                if (d <= 0.0f || n2 <= 0.0f) continue;
+                float lum = d / sqrtf(n2 * att);  // the dot of the two unit vectors
+                lighting += (lum * (1.0f - att)) * light.intensity;
+            }
         }
 
         lighting += result.l;
@@ -796,6 +995,12 @@ namespace GAPI {
 
         const bool colored = vertices[vStart + indices[iStart]].color.w == 142;
 
+        // The clip rectangle with a pixel to spare, for culling early
+        const float clipX1 = float(swClipRect.x) - 1.0f;
+        const float clipX2 = float(swClipRect.z) + 1.0f;
+        const float clipY1 = float(swClipRect.y) - 1.0f;
+        const float clipY2 = float(swClipRect.w) + 1.0f;
+
         int i = 0;
         while (i < iCount) {
             // The loader splits a quad into two triangles with indices 012 023.
@@ -824,6 +1029,49 @@ namespace GAPI {
                 continue;
             }
 
+            // Which planes cut it. The near plane first: after it every w is
+            // positive, so the guard band planes mean what they say.
+            uint32 cut = (inside != count) ? (1 << SW_PLANE_NEAR) : 0;
+            for (int plane = SW_PLANE_LEFT; plane < SW_PLANE_COUNT; plane++) {
+                for (int k = 0; k < count; k++) {
+                    // Corners behind the near plane are cut away anyway
+                    if (prim[k].c.z >= 0.0f && planeDistance(prim[k].c, plane) < 0.0f) {
+                        cut |= 1 << plane;
+                        break;
+                    }
+                }
+            }
+
+            if (!cut) {
+                // Cull here, before lighting, what drawTriangle and drawQuad
+                // would cull later: the same pixel corners as emitVertex makes
+                // and the same test as checkBackface, so the same answer
+                int32 sx[3], sy[3];
+                for (int k = 0; k < 3; k++) {
+                    float iw = 1.0f / prim[k].c.w;
+                    sx[k] = int32(clamp(prim[k].c.x * iw, -SW_GUARD_X, SW_GUARD_X));
+                    sy[k] = int32(clamp(prim[k].c.y * iw, -SW_GUARD_Y, SW_GUARD_Y));
+                }
+                if ((sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]) <= 0) {
+                    continue;
+                }
+            }
+
+            if (inside == count) {
+                // All left, right, above or below the clip rectangle
+                int nl = 0, nr = 0, nt = 0, nb = 0;
+                for (int k = 0; k < count; k++) {
+                    const vec4 &p = prim[k].c;
+                    if (p.x < clipX1 * p.w) nl++;
+                    if (p.x > clipX2 * p.w) nr++;
+                    if (p.y < clipY1 * p.w) nt++;
+                    if (p.y > clipY2 * p.w) nb++;
+                }
+                if (nl == count || nr == count || nt == count || nb == count) {
+                    continue;
+                }
+            }
+
             for (int k = 0; k < count; k++) {
                 const Vertex &vertex = vertices[vStart + indices[iStart + pick[k]]];
                 ClipVertexSW &cv = prim[k];
@@ -839,19 +1087,6 @@ namespace GAPI {
                 lit.l = ((vertex.light.x * ambient) >> 8);
                 applyLighting(lit, vertex, cv.c.w);
                 cv.l = lit.l;
-            }
-
-            // Which planes cut it. The near plane first: after it every w is
-            // positive, so the guard band planes mean what they say.
-            uint32 cut = (inside != count) ? (1 << SW_PLANE_NEAR) : 0;
-            for (int plane = SW_PLANE_LEFT; plane < SW_PLANE_COUNT; plane++) {
-                for (int k = 0; k < count; k++) {
-                    // Corners behind the near plane are cut away anyway
-                    if (prim[k].c.z >= 0.0f && planeDistance(prim[k].c, plane) < 0.0f) {
-                        cut |= 1 << plane;
-                        break;
-                    }
-                }
             }
 
             if (!cut) {
@@ -916,15 +1151,36 @@ namespace GAPI {
         }
     }
 
+    #ifdef _OS_TANMATSU
+        // CPU cycles spent in transform and in rasterization, and the number
+        // of primitives drawn: read and cleared by the platform loop
+        uint64 swProfTransform, swProfRaster;
+        uint32 swProfPrims, swProfCalls;
+        #define SW_PROF_NOW() esp_cpu_get_cycle_count()
+    #endif
+
     void DIP(Mesh *mesh, const MeshRange &range) {
         if (curTile == NULL) {
             //uint32 *tex = (uint32*)Core::active.textures[0]->memory; // TODO
             return;
         }
 
+    #ifdef _OS_TANMATSU
+        uint32 profStart = SW_PROF_NOW();
+    #endif
+
+        swFreshen();
+
         transformLights();
 
         bool colored = transform(mesh->iBuffer, mesh->vBuffer, range.iStart, range.iCount, range.vStart);
+
+    #ifdef _OS_TANMATSU
+        uint32 profMid = SW_PROF_NOW();
+        swProfTransform += uint32(profMid - profStart);
+        swProfPrims     += swQuads.length + swTriangles.length;
+        swProfCalls++;
+    #endif
 
         Tile8 *oldTile = curTile;
 
@@ -941,6 +1197,10 @@ namespace GAPI {
         }
 
         curTile = oldTile;
+
+    #ifdef _OS_TANMATSU
+        swProfRaster += uint32(SW_PROF_NOW() - profMid);
+    #endif
     }
 
     void initPalette(Color24 *palette, uint8 *lightmap) {
@@ -959,14 +1219,36 @@ namespace GAPI {
 
         swLightmap = swLightmapShade;
         swPalette  = swPaletteColor;
+        freeLitTables();  // a new level, a new palette
+        updateLit();
+    }
+
+    // Point swLit at the table for the current palette and shading
+    void updateLit() {
+        // The engine only uses these three palettes
+        int p = (swPalette == swPaletteWater) ? 1 : (swPalette == swPaletteGray) ? 2 : 0;
+        int s = (swLightmap == swLightmapShade) ? 1 : 0;
+        if (!swLitBlock) {
+            swLitBlock = new ColorSW[3 * 2 * 32 * 256];
+        }
+        ColorSW *table = swLitBlock + (p * 2 + s) * 32 * 256;
+        if (!swLitBuilt[p][s]) {
+            swLitBuilt[p][s] = true;
+            for (uint32 i = 0; i < 32 * 256; i++) {
+                table[i] = swPalette[swLightmap[i]];
+            }
+        }
+        swLit = table;
     }
 
     void setPalette(ColorSW *palette) {
         swPalette = palette;
+        updateLit();
     }
 
     void setShading(bool enabled) {
         swLightmap = enabled ? swLightmapShade : swLightmapNone;
+        updateLit();
     }
 
     vec4 copyPixel(int x, int y) {

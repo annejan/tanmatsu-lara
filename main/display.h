@@ -25,6 +25,14 @@ uint16_t* display_alloc_buffer(size_t width, size_t height);
 /// Put a picture on the panel. Blocks until the PPA has finished reading it.
 void display_present(const uint16_t* picture);
 
+/// Start putting a picture on the panel and return at once. A task on core 1
+/// scales and flips it. Do not write the picture until display_present_wait()
+/// returns or the next display_present_async() call has returned.
+void display_present_async(const uint16_t* picture);
+
+/// Wait until the picture from display_present_async() is on the panel.
+void display_present_wait(void);
+
 #ifdef __cplusplus
 }
 #endif

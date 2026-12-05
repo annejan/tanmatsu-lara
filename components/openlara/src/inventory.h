@@ -1444,6 +1444,13 @@ struct Inventory {
     }
 
     void prepareBackground() {
+        #ifdef _GAPI_SW
+            // The last frame shown is the scene: keep a grey copy (renderBackground)
+            GAPI::swFreshen();
+            GAPI::saveBackground();
+            return;
+        #endif
+
         #ifdef FFP
             return;
         #endif
@@ -1723,12 +1730,15 @@ struct Inventory {
 
     void renderTitleBG(float sx = 1.0f, float sy = 1.0f, uint8 alpha = 255, float cropW = 1.0f, float cropH = 1.0f) {
     #ifdef _GAPI_SW
+        // The in-game inventory: its background texture is a render target the
+        // software renderer never draws into. Use the scene saved when it opened.
         // The software rasterizer only draws 8-bit tiles, so draw the RGBA title picture straight
         // into the framebuffer: nearest-neighbour scaled, aspect kept, letterboxed.
         if (background[0] && background[0]->memory) {
             // Run the pending target clear now; it would otherwise wipe this
             // picture at the first draw call after it.
             Core::validateRenderState();
+            GAPI::swFreshen();  // no clear: draw over the last frame
             Texture *tex  = background[0];
             int     srcW  = max(1, int(tex->origWidth  * cropW));
             int     srcH  = max(1, int(tex->origHeight * cropH));
@@ -1940,6 +1950,21 @@ struct Inventory {
             alpha = uint8(titleTimer * 255);
         else
             alpha = 255;
+
+    #ifdef _GAPI_SW
+        // The in-game inventory: the grey scene saved by prepareBackground,
+        // faded in over the game while the ring opens
+        if (isActive() && !game->getLevel()->isTitle()) {
+            Core::validateRenderState();
+            if (!GAPI::restoreBackground(uint32(clamp(phaseRing, 0.0f, 1.0f) * 255.0f))) {
+                GAPI::clear(true, false);
+            }
+            Core::setBlendMode(bmPremult);
+            Core::setDepthTest(true);
+            Core::setDepthWrite(true);
+            return;
+        }
+    #endif
 
         float sy = 1.0f;
 

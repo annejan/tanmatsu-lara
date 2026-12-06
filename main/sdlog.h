@@ -3,7 +3,8 @@
 //
 // A copy of the log on the SD card. The P4 has no serial console on the
 // Tanmatsu, so this is the way to see what happened after a run: fetch the
-// file over badgelink or with a card reader.
+// file over badgelink or with a card reader. Lines go through a buffer in
+// RAM and a task of their own (see sdlog.c for why).
 
 #pragma once
 
@@ -15,6 +16,10 @@ extern "C" {
 
 /// Start copying the log to `path`. The previous log is kept as `old_path`.
 void sdlog_start(const char* path, const char* old_path);
+
+/// Ask for what was logged so far to be pushed to the card soon, so that it
+/// survives a hang. Does not wait.
+void sdlog_sync(void);
 
 /// Stop copying and close the file.
 void sdlog_stop(void);

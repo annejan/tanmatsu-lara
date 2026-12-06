@@ -10,6 +10,7 @@ idf_component_register(
 		"display.c"
 		"audio.c"
 		"sdlog.c"
+		"crash.c"
 	PRIV_REQUIRES
 		esp_lcd
 		esp_driver_ppa
@@ -17,6 +18,8 @@ idf_component_register(
 		esp_driver_i2s
 		esp_timer
 		esp_pm
+		esp_system
+		bootloader_support
 		fatfs
 		sdmmc
 		pthread
@@ -37,3 +40,6 @@ set_source_files_properties(openlara_tanmatsu.cpp PROPERTIES COMPILE_OPTIONS
 
 idf_build_set_property(COMPILE_OPTIONS "-Wno-error=unused-variable" APPEND)
 idf_build_set_property(COMPILE_OPTIONS "-Wno-error=unused-const-variable" APPEND)
+
+# A crash goes back to the launcher (crash.c)
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")

@@ -29,6 +29,7 @@ extern "C" {
 #include <sys/stat.h>
 #include "openlara_tanmatsu.h"
 #include "sdlog.h"
+#include "crash.h"
 #include "pax_gfx.h"
 
 static const char*   TAG          = "main";
@@ -242,6 +243,7 @@ static void wait_for_esc(void) {
 }
 
 extern "C" void app_main(void) {
+    bool crashed = crash_pending();
     gpio_install_isr_service(0);
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -282,6 +284,13 @@ extern "C" void app_main(void) {
 
     sdlog_start("/sd/openlara/log.txt", "/sd/openlara/log.old.txt");
     ESP_LOGI(TAG, "OpenLara for Tanmatsu, built " __DATE__ " " __TIME__);
+    if (crashed) {
+        // This run only reports the crash of the previous one (see crash.c)
+        crash_report();
+        sdlog_stop();
+        bsp_device_restart_to_launcher();
+        return;
+    }
 #ifdef OPENLARA_RELEASE
     // Keep the log file small: warnings and errors only
     esp_log_level_set("*", ESP_LOG_WARN);

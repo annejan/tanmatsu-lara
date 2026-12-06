@@ -1,0 +1,101 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// A crash ends in the launcher, not in a loop of OpenLara crashing again. The
+// launcher leaves the app to boot in RTC memory and a restart keeps it, so
+// without care a crash at start-up would loop, and badgelink could not reach
+// the badge. esp_panic_handler is wrapped (-Wl,--wrap=esp_panic_handler, see
+// CMakeLists.txt): note what happened, then let ESP-IDF print and restart
+// (CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT).
+//
+// The restart goes into OpenLara once more, on purpose: the launcher uses the
+// free RTC memory as heap and would overwrite the note. That run only writes
+// the note to the log and goes to the launcher (crash_report()). If it crashes
+// too, the app slot is cleared, and the next restart is the launcher. The
+// approach follows the Descent port for the Tanmatsu.
+
+#include "crash.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "bootloader_common.h"
+#include "esp_attr.h"
+#include "esp_log.h"
+#include "esp_private/panic_internal.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "riscv/rvruntime-frames.h"
+
+#define CRASH_MAGIC  0x41524c4f  // "OLRA": crashed, report on the next run
+#define REPORT_MAGIC 0x50524c4f  // "OLRP": the run that reports has started
+
+typedef struct {
+    uint32_t magic;
+    int      core;
+    uint32_t mepc, ra, mcause, mtval;
+    char     reason[48];
+    char     task[16];
+} crash_record_t;
+
+// Survives the restart, not a power cycle
+static RTC_NOINIT_ATTR crash_record_t record;
+static const char                     TAG[] = "crash";
+
+void __real_esp_panic_handler(panic_info_t* info);
+
+static void clear_app_slot(void) {
+#if CONFIG_BOOTLOADER_RESERVE_RTC_MEM
+    memset(bootloader_common_get_rtc_retain_mem()->custom, 0, sizeof(uint64_t));
+#endif
+}
+
+void __wrap_esp_panic_handler(panic_info_t* info) {
+    if (record.magic == REPORT_MAGIC || record.magic == CRASH_MAGIC) {
+        // Crashed again before the last crash was reported: give up on the
+        // report and go to the launcher.
+        record.magic = 0;
+        clear_app_slot();
+        __real_esp_panic_handler(info);
+        return;
+    }
+    memset(&record, 0, sizeof(record));
+    record.core = info->core;
+    if (info->reason != NULL) {
+        strlcpy(record.reason, info->reason, sizeof(record.reason));
+    }
+    const RvExcFrame* frame = (const RvExcFrame*)info->frame;
+    if (frame != NULL) {
+        record.mepc   = frame->mepc;
+        record.ra     = frame->ra;
+        record.mcause = frame->mcause;
+        record.mtval  = frame->mtval;
+    }
+    TaskHandle_t task = xTaskGetCurrentTaskHandleForCore(info->core);
+    if (task != NULL) {
+        strlcpy(record.task, pcTaskGetName(task), sizeof(record.task));
+    }
+    record.magic = CRASH_MAGIC;
+    __real_esp_panic_handler(info);
+}
+
+bool crash_pending(void) {
+    if (record.magic != CRASH_MAGIC) {
+        record.magic = 0;  // also clears the noise RTC memory holds after power-on
+        return false;
+    }
+    record.magic = REPORT_MAGIC;
+    return true;
+}
+
+void crash_report(void) {
+    if (record.magic != REPORT_MAGIC) {
+        return;
+    }
+    record.magic = 0;
+    ESP_LOGE(TAG, "The previous run crashed: '%.48s' on core %d in task '%.16s'", record.reason, record.core,
+             record.task);
+    ESP_LOGE(TAG, "MEPC 0x%08lx RA 0x%08lx MCAUSE 0x%08lx MTVAL 0x%08lx", (unsigned long)record.mepc,
+             (unsigned long)record.ra, (unsigned long)record.mcause, (unsigned long)record.mtval);
+}

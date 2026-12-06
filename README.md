@@ -173,11 +173,30 @@ change it in the game's options menu.
 | F2 | Show or hide the frame rate (hidden at start) |
 | F3 | Switch between 400×240 and the full 800×480 resolution |
 
-A USB gamepad also works. It uses OpenLara's default gamepad layout, including
-both analog sticks.
+A USB gamepad also works. Connect it to the USB-A port; it needs no setup. It
+uses OpenLara's default gamepad layout. The button names are Xbox-style: A at
+the bottom, B on the right, X on the left and Y at the top.
 
-In the game picker, use the up and down arrows to choose, Enter (or the
-gamepad's A button) to start, and Esc or F1 to go back to the launcher.
+| Button | Action |
+|---|---|
+| Left stick or d-pad | Move |
+| Right stick | Turn the camera while you hold it |
+| A | Action |
+| X | Jump |
+| Y | Draw weapon |
+| B | Roll |
+| RB | Walk |
+| LB | Look (aim the view with the left stick) |
+| LT / RT | Duck / dash (TR3 only) |
+| Select | Inventory |
+| Start | Start |
+
+You can change the buttons in the game's options menu. F1, F2 and F3 are on
+the keyboard only.
+
+In the game picker, use the up and down arrows (or the d-pad) to choose,
+Enter (or the gamepad's A button) to start, and Esc or F1 to go back to the
+launcher.
 
 ## Known limitations
 

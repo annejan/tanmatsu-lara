@@ -30,6 +30,22 @@ void display_present(const uint16_t* picture);
 /// returns or the next display_present_async() call has returned.
 void display_present_async(const uint16_t* picture);
 
+/// A layer drawn over the picture at the panel's own resolution (the picture
+/// size times its scale), such as sharp text over a scaled-up picture. Pixels
+/// equal to DISPLAY_OVERLAY_KEY are not drawn. Only the box x0..x1, y0..y1 is
+/// read.
+#define DISPLAY_OVERLAY_KEY 0xF81F
+typedef struct {
+    const uint16_t* pixels;
+    uint16_t        width, height;
+    uint16_t        x0, y0, x1, y1;
+} display_overlay_t;
+
+/// display_present_async() with a layer over the picture. The layer is read
+/// on the present task too: do not write it until display_present_wait()
+/// returns or the next present call has returned.
+void display_present_async_overlay(const uint16_t* picture, const display_overlay_t* overlay);
+
 /// Wait until the picture from display_present_async() is on the panel.
 void display_present_wait(void);
 

@@ -343,6 +343,30 @@ namespace UI {
         MeshBuilder *mesh = game->getMesh();
         int seq = level->extra.glyphs;
 
+    #ifdef _OS_TANMATSU
+        // Into the UI layer at twice the picture size, when there is one: the
+        // glyphs keep their texels instead of being halved and scaled up again.
+        // The sprites queued so far are drawn first, into the picture.
+        struct OverlayScope {
+            MeshBuilder *mesh;
+            bool        on;
+            OverlayScope(MeshBuilder *mesh) : mesh(mesh), on(false) {
+                if (GAPI::swOverlay && !GAPI::swOverlayOn) {
+                    mesh->dynEnd();
+                    mesh->dynBegin();
+                    on = GAPI::beginOverlay();
+                }
+            }
+            ~OverlayScope() {
+                if (on) {
+                    mesh->dynEnd();
+                    mesh->dynBegin();
+                    GAPI::endOverlay();
+                }
+            }
+        } overlayScope(mesh);
+    #endif
+
         int x = int(pos.x) + getLeftOffset(text, align, int(width));
         int y = int(pos.y);
         if (align == aCenterV) {

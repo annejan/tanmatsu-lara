@@ -388,6 +388,65 @@ namespace GAPI {
     ColorSW *swSaved;
     int     swSavedSize;
 
+    #ifdef _OS_TANMATSU
+        // The UI layer: UI::textOut draws into it at twice the picture size, and
+        // the display puts it over the scaled-up picture, so text is sharp at
+        // 400x240. NULL when there is none (at the full resolution).
+        #define SW_OVERLAY_KEY 0xF81F  // not drawn: the picture shows through
+        ColorSW *swOverlay;
+        int     swOverlayWidth, swOverlayHeight;
+        short4  swOverlayBox;  // x0, y0, x1, y1 drawn this frame; empty if x0 >= x1
+        bool    swOverlayOn;   // drawing into it now
+
+        struct {
+            ColorSW *color;
+            DepthSW *depth;
+            int     width, height;
+            short4  clip;
+        } swOverlaySaved;
+
+        bool beginOverlay() {
+            if (!swOverlay || swOverlayOn) return false;
+            swOverlaySaved.color  = swColor;
+            swOverlaySaved.depth  = swDepth;
+            swOverlaySaved.width  = Core::width;
+            swOverlaySaved.height = Core::height;
+            swOverlaySaved.clip   = swClipRect;
+            swColor      = swOverlay;
+            swDepth      = NULL;  // UI draws without depth
+            Core::width  = swOverlayWidth;
+            Core::height = swOverlayHeight;
+            swOverlayOn  = true;
+            return true;
+        }
+
+        void endOverlay() {
+            if (!swOverlayOn) return;
+            swColor      = swOverlaySaved.color;
+            swDepth      = swOverlaySaved.depth;
+            Core::width  = swOverlaySaved.width;
+            Core::height = swOverlaySaved.height;
+            swClipRect   = swOverlaySaved.clip;
+            swOverlayOn  = false;
+        }
+
+        // Grow the drawn box by the vertices of the current draw call
+        void growOverlayBox() {
+            for (int i = 0; i < swVertices.length; i++) {
+                const VertexSW &v = swVertices[i];
+                int x = v.x >> 16, y = v.y;
+                if (x < swOverlayBox.x) swOverlayBox.x = x;
+                if (y < swOverlayBox.y) swOverlayBox.y = y;
+                if (x + 1 > swOverlayBox.z) swOverlayBox.z = x + 1;
+                if (y + 1 > swOverlayBox.w) swOverlayBox.w = y + 1;
+            }
+            swOverlayBox.x = max(swOverlayBox.x, short(0));
+            swOverlayBox.y = max(swOverlayBox.y, short(0));
+            swOverlayBox.z = min(swOverlayBox.z, short(swOverlayWidth));
+            swOverlayBox.w = min(swOverlayBox.w, short(swOverlayHeight));
+        }
+    #endif
+
     void saveBackground() {
     #ifdef COLOR_FMT_565
         int size = Core::width * Core::height;
@@ -1209,11 +1268,23 @@ namespace GAPI {
         uint32 profStart = SW_PROF_NOW();
     #endif
 
+    #ifdef _OS_TANMATSU
+        if (swOverlayOn) {
+            // Its own size: the engine's scissor is for the picture
+            swClipRect = short4(0, 0, swOverlayWidth, swOverlayHeight);
+        } else
+    #endif
         swFreshen();
 
         transformLights();
 
         bool colored = transform(mesh->iBuffer, mesh->vBuffer, range.iStart, range.iCount, range.vStart);
+
+    #ifdef _OS_TANMATSU
+        if (swOverlayOn) {
+            growOverlayBox();
+        }
+    #endif
 
     #ifdef SW_PROFILE
         uint32 profMid = SW_PROF_NOW();

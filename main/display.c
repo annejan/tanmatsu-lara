@@ -212,7 +212,39 @@ static void present_cpu(const uint16_t* picture, uint16_t* target, size_t stride
     }
 }
 
-static void present_now(const uint16_t* picture) {
+// The layer over the picture, one pixel per panel pixel. The CPU writes only
+// the pixels that are drawn, so a little text costs little.
+static void compose_overlay(uint16_t* draw_fb, const display_overlay_t* overlay) {
+    if (overlay == NULL || overlay->pixels == NULL || overlay->x0 >= overlay->x1 || overlay->y0 >= overlay->y1) {
+        return;
+    }
+    const size_t width  = overlay->width;
+    const size_t height = overlay->height;
+    if (width != pic_width * scale || height != pic_height * scale) {
+        return;  // a layer for another picture size
+    }
+
+    uint16_t*    target      = draw_fb + offset_y * panel_width + offset_x;
+    const size_t outer_count = transpose ? width : height;
+    const size_t inner_count = transpose ? height : width;
+
+    for (size_t y = overlay->y0; y < overlay->y1; y++) {
+        const uint16_t* src = overlay->pixels + y * width;
+        for (size_t x = overlay->x0; x < overlay->x1; x++) {
+            uint16_t colour = src[x];
+            if (colour == DISPLAY_OVERLAY_KEY) {
+                continue;
+            }
+            size_t outer  = transpose ? x : y;
+            size_t inner  = transpose ? y : x;
+            size_t row    = flip_outer ? (outer_count - 1 - outer) : outer;
+            size_t column = flip_inner ? (inner_count - 1 - inner) : inner;
+            target[row * panel_width + column] = colour;
+        }
+    }
+}
+
+static void present_now(const uint16_t* picture, const display_overlay_t* overlay) {
     if (picture == NULL || pic_width == 0) {
         return;
     }
@@ -277,6 +309,8 @@ static void present_now(const uint16_t* picture) {
         present_cpu(picture, draw_fb + offset_y * panel_width + offset_x, panel_width);
     }
 
+    compose_overlay(draw_fb, overlay);
+
     // For the driver's own buffers this writes the cache back and flips to the
     // buffer instead of copying it. Only the drawn band needs to go out.
     bsp_display_blit(0, offset_y, panel_width, offset_y + blit_height, draw_fb + offset_y * panel_width);
@@ -298,16 +332,18 @@ static void present_now(const uint16_t* picture) {
 static TaskHandle_t       present_task    = NULL;
 static SemaphoreHandle_t  present_idle    = NULL;
 static const uint16_t*    present_picture = NULL;
+static display_overlay_t  present_overlay;
+static bool               present_has_overlay = false;
 
 static void present_task_entry(void* arg) {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        present_now(present_picture);
+        present_now(present_picture, present_has_overlay ? &present_overlay : NULL);
         xSemaphoreGive(present_idle);
     }
 }
 
-void display_present_async(const uint16_t* picture) {
+void display_present_async_overlay(const uint16_t* picture, const display_overlay_t* overlay) {
     if (present_task == NULL) {
         present_idle = xSemaphoreCreateBinary();
         if (present_idle == NULL ||
@@ -318,15 +354,23 @@ void display_present_async(const uint16_t* picture) {
                 present_idle = NULL;
             }
             present_task = NULL;
-            present_now(picture);
+            present_now(picture, overlay);
             return;
         }
         xSemaphoreGive(present_idle);
     }
 
     xSemaphoreTake(present_idle, portMAX_DELAY);  // the previous picture is done
-    present_picture = picture;
+    present_picture     = picture;
+    present_has_overlay = overlay != NULL;
+    if (overlay != NULL) {
+        present_overlay = *overlay;
+    }
     xTaskNotifyGive(present_task);
+}
+
+void display_present_async(const uint16_t* picture) {
+    display_present_async_overlay(picture, NULL);
 }
 
 void display_present_wait(void) {

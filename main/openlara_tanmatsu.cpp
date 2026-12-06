@@ -290,6 +290,19 @@ static const uint8_t overlay_font[][5] = {
     {0, 0, 0, 0, 0},                                                                      // space
 };
 
+// Clear a box of a UI layer: the key colour lets the picture show through
+static void fill_ui_layer(uint16_t* layer, const short4& box) {
+    if (box.x >= box.z || box.y >= box.w) {
+        return;
+    }
+    for (int y = box.y; y < box.w; y++) {
+        uint16_t* row = layer + y * OPENLARA_FULL_WIDTH;
+        for (int x = box.x; x < box.z; x++) {
+            row[x] = DISPLAY_OVERLAY_KEY;
+        }
+    }
+}
+
 static void draw_overlay(uint16_t* picture, int width, int height, const char* text) {
     const int scale = width / 200;  // the same size on the panel at either resolution
     const int cell  = 4 * scale;
@@ -404,6 +417,25 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
     // Where the frame time goes, in microseconds, summed over the log period
     int64_t prof_update = 0, prof_render = 0, prof_overlay = 0, prof_present = 0;
 
+    // The UI layers, one per picture: at 400x240 the text is drawn into these
+    // at 800x480 and put over the scaled-up picture (display.c). Without the
+    // memory for them, text stays in the picture.
+    uint16_t* ui_layers[2] = {display_alloc_buffer(OPENLARA_FULL_WIDTH, OPENLARA_FULL_HEIGHT),
+                              display_alloc_buffer(OPENLARA_FULL_WIDTH, OPENLARA_FULL_HEIGHT)};
+    short4    ui_boxes[2]  = {short4(0, 0, 0, 0), short4(0, 0, 0, 0)};  // drawn last time
+    if (ui_layers[0] == nullptr || ui_layers[1] == nullptr) {
+        ESP_LOGW(TAG, "No memory for the UI layers, text is drawn at the picture size");
+        heap_caps_free(ui_layers[0]);
+        heap_caps_free(ui_layers[1]);
+        ui_layers[0] = ui_layers[1] = nullptr;
+    } else {
+        for (int i = 0; i < 2; i++) {
+            fill_ui_layer(ui_layers[i], short4(0, 0, OPENLARA_FULL_WIDTH, OPENLARA_FULL_HEIGHT));
+        }
+    }
+    GAPI::swOverlayWidth  = OPENLARA_FULL_WIDTH;
+    GAPI::swOverlayHeight = OPENLARA_FULL_HEIGHT;
+
     while (!Core::isQuit) {
         if (!poll_input()) {
             break;
@@ -433,14 +465,38 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
         int64_t t0 = esp_timer_get_time();
         if (Game::update()) {
             int64_t t1 = esp_timer_get_time();
+            // The UI layer, at the half resolution only. It was last shown two
+            // frames ago, so the present task is done with it: clear what was drawn.
+            uint16_t* ui_layer = Core::width == OPENLARA_WIDTH ? ui_layers[current] : nullptr;
+            if (ui_layer != nullptr) {
+                fill_ui_layer(ui_layer, ui_boxes[current]);
+            }
+            GAPI::swOverlay    = ui_layer;
+            GAPI::swOverlayBox = short4(OPENLARA_FULL_WIDTH, OPENLARA_FULL_HEIGHT, 0, 0);
             Game::render();
+            GAPI::swOverlay = nullptr;  // text outside a frame goes into the picture
             int64_t t2 = esp_timer_get_time();
             GAPI::swFreshen();  // a frame that drew nothing still shows the last one
             if (show_fps && fps_text[0]) {
                 draw_overlay(picture, Core::width, Core::height, fps_text);
             }
             int64_t t3 = esp_timer_get_time();
-            display_present_async(picture);
+            if (ui_layer != nullptr) {
+                const short4& box = GAPI::swOverlayBox;
+                ui_boxes[current] = box;
+                display_overlay_t overlay = {
+                    .pixels = ui_layer,
+                    .width  = OPENLARA_FULL_WIDTH,
+                    .height = OPENLARA_FULL_HEIGHT,
+                    .x0     = uint16_t(box.x < box.z ? box.x : 0),
+                    .y0     = uint16_t(box.y < box.w ? box.y : 0),
+                    .x1     = uint16_t(box.x < box.z ? box.z : 0),
+                    .y1     = uint16_t(box.y < box.w ? box.w : 0),
+                };
+                display_present_async_overlay(picture, &overlay);
+            } else {
+                display_present_async(picture);
+            }
             // Draw the next frame into the other picture while this one goes out
             GAPI::swColorPrev  = picture;
             current            = 1 - current;
@@ -490,6 +546,8 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
     }
 
     display_present_wait();
+    heap_caps_free(ui_layers[0]);
+    heap_caps_free(ui_layers[1]);
     audio_stop();
     Game::deinit();
     Stream::deinit();

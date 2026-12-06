@@ -208,10 +208,9 @@ launcher.
   at the full 800×480 (F3). Drawing the pixels takes most of the time: each
   one reads and writes depth and colour in PSRAM. Every 5 seconds the log
   (`/openlara/log.txt`) shows where the frame time goes.
-- **Low-resolution menus and text.** The menus, subtitles and HUD are drawn
-  at the game's 400×240 and scaled up, so they look blocky. A possible fix:
-  draw the UI at 800×480 into a separate layer and combine it with the game
-  picture in the PPA (blend with a colour key).
+- **Text over fades.** At 400×240 the text is drawn in its own 800×480 layer,
+  so a fade to black does not darken it. The HUD bars and the menu pictures
+  stay at the game's resolution.
 - **Tomb Raider II and III are not complete in OpenLara.** OpenLara does not
   have the vehicles of Tomb Raider II, or the crouch, crawl, sprint and
   monkey swing of Tomb Raider III. These are engine features: they are for
@@ -250,7 +249,7 @@ radio coprocessor, not the ESP32-P4.
 |---|---|
 | `main/main.cpp` | Starts the badge, mounts the SD card, lets you choose a game, runs the game thread |
 | `main/openlara_tanmatsu.cpp` | Compiles the engine and supplies its OS hooks, input and game loop |
-| `main/display.c` | PPA scale and rotate into the panel's double-buffered framebuffers, from a task on core 1 while the game draws the next frame |
+| `main/display.c` | PPA scale and rotate into the panel's double-buffered framebuffers, from a task on core 1 while the game draws the next frame. Then the text layer goes on top, one pixel per panel pixel |
 | `main/audio.c` | Feeds OpenLara's 44.1 kHz stereo mixer to the codec from a task on core 1 |
 | `main/sdlog.c` | Copies the log to `/openlara/log.txt`, because the P4 has no serial console here |
 | `components/openlara/` | The OpenLara engine (header-only) |
@@ -282,6 +281,9 @@ It is changed as follows:
   around the screen, instead of being dropped or having their corners clamped.
 - `ui.h`: the pickup models in the HUD get a fresh depth buffer.
 - `ui.h`: the health, air and option bars are drawn straight into the frame.
+- `ui.h`, `gapi/sw.h`: at 400×240, text is drawn into a separate layer at
+  800×480, so the glyphs keep their detail. The platform puts the layer over
+  the scaled-up picture, and only the box that has text is copied and cleared.
   Their textures are generated into the texture atlas of the GPU backends,
   which the software renderer does not have.
 - `gapi/sw.h`: textures are perspective correct. The span is corrected every

@@ -1281,8 +1281,15 @@ namespace TR {
                         track = remapTrack(version, track);
                         sprintf(title, "%03d", track);
                         if (!checkTrack("", title) && !checkTrack("audio/1/", title) && !checkTrack("audio/", title)) {
-                            callback(NULL, userData);
-                            return;
+                        #ifdef _OS_TANMATSU
+                            // The classic Steam release names its CD tracks 02.mp3 to 10.mp3
+                            sprintf(title, "%02d", track);
+                            if (!checkTrack("audio/1/", title) && !checkTrack("audio/", title))
+                        #endif
+                            {
+                                callback(NULL, userData);
+                                return;
+                            }
                         }
                     }
                     break;
@@ -1295,8 +1302,15 @@ namespace TR {
                     track = remapTrack(version, track);
                     sprintf(title, "track_%02d", track);
                     if (!checkTrack("", title) && !checkTrack("audio/2/", title) && !checkTrack("audio/", title)) {
-                        callback(NULL, userData);
-                        return;
+                    #ifdef _OS_TANMATSU
+                        // The classic Steam release names its tracks 2.mp3 to 61.mp3
+                        sprintf(title, "%d", track);
+                        if (!checkTrack("audio/2/", title) && !checkTrack("audio/", title))
+                    #endif
+                        {
+                            callback(NULL, userData);
+                            return;
+                        }
                     }
                     break;
                 case VER_TR3_PC  :

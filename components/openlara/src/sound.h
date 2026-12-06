@@ -15,12 +15,21 @@
     #if !defined(_OS_PSP) && !defined(_OS_WEB) && !defined(_OS_PSV) && !defined(_OS_3DS) && !defined(_OS_XBOX) && !defined(_OS_XB1) && !defined(_OS_TANMATSU)
         #define DECODE_MP3
     #endif
+
+    #ifdef _OS_TANMATSU
+        // dr_mp3 (public domain or MIT-0) instead of the LGPL minimp3
+        #define DECODE_DRMP3
+    #endif
 #endif
 
 #include "utils.h"
 
 #ifdef DECODE_MP3
     #include "libs/minimp3/minimp3.h"
+#endif
+
+#ifdef DECODE_DRMP3
+    #include "libs/dr_mp3/dr_mp3.h"
 #endif
 
 #ifdef DECODE_OGG
@@ -735,6 +744,53 @@ namespace Sound {
     };
 #endif
 
+#ifdef DECODE_DRMP3
+    // Like the Ogg decoder: the whole file in memory, decoded as it plays
+    struct MP3 : Decoder {
+        drmp3 mp3;
+        uint8 *data;
+        bool  ok;
+
+        MP3(Stream *stream, int channels) : Decoder(stream, channels, 0) {
+            stream->setPos(0);  // the caller has read the first 4 bytes to identify it
+            data = new uint8[stream->size];
+            stream->raw(data, stream->size);
+            ok = drmp3_init_memory(&mp3, data, stream->size, NULL);
+            if (ok) {
+                this->freq = mp3.sampleRate;
+            } else {
+                LOG("! MP3: cannot decode %s\n", stream->name ? stream->name : "?");
+            }
+            this->channels = 2;  // mono is spread to both channels below
+        }
+
+        virtual ~MP3() {
+            if (ok) drmp3_uninit(&mp3);
+            delete[] data;
+        }
+
+        virtual int decode(Frame *frames, int count) {
+            if (!ok) return 0;
+            if (mp3.channels == 2) {
+                return int(drmp3_read_pcm_frames_s16(&mp3, count, (drmp3_int16*)frames));
+            }
+            // Mono: decode into the second half of the buffer, then copy each
+            // sample to both channels. Going forward, a frame never overwrites a
+            // sample that is still to be read.
+            int16 *mono = (int16*)frames + count;
+            int n = int(drmp3_read_pcm_frames_s16(&mp3, count, mono));
+            for (int i = 0; i < n; i++) {
+                frames[i].L = frames[i].R = mono[i];
+            }
+            return n;
+        }
+
+        virtual void replay() {
+            if (ok) drmp3_seek_to_pcm_frame(&mp3, 0);
+        }
+    };
+#endif
+
 #ifdef DECODE_OGG
 
 #ifdef USE_LIBVORBIS
@@ -925,9 +981,14 @@ namespace Sound {
                     decoder = new OGG(stream, 2);
                 #endif 
             } else if (fourcc == FOURCC("ID3\3")) { // mp3
-                #ifdef DECODE_MP3
+                #if defined(DECODE_MP3) || defined(DECODE_DRMP3)
                     decoder = new MP3(stream, 2);
                 #endif
+        #ifdef DECODE_DRMP3
+            } else if ((fourcc & 0xFFFFFF) == FOURCC("ID3\0") ||               // any ID3v2 version
+                       ((fourcc & 0xFF) == 0xFF && (fourcc & 0xE000) == 0xE000)) { // or an MPEG frame
+                decoder = new MP3(stream, 2);
+        #endif
             } else if (fourcc == FOURCC("SEGA")) { // Sega Saturn PCM mono signed 8-bit 11025 Hz
                 decoder = new PCM(stream, 1, 11025, stream->size, -8);
             } else { // vag

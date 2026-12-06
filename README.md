@@ -35,7 +35,7 @@ Copy the files to the SD card like this:
 ```
 /openlara/
 ├── DATA/          ← Tomb Raider 1: the level files (*.PHD), and TITLEH.PCX if you have it
-├── audio/1/       ← optional: the music, as Ogg Vorbis (see below for names)
+├── audio/1/       ← optional: the music, as MP3 or Ogg Vorbis (see below for names)
 ├── FMV/           ← optional: the cutscene videos
 ├── cache/         ← the app makes this: settings and savegames
 ├── TR2/           ← optional: Tomb Raider II, with its own DATA/, audio/ and cache/
@@ -47,7 +47,8 @@ Tomb Raider 1 can also go in `/openlara/TR1/` instead. When the card holds
 more than one game, the app asks which one to start, and remembers the
 choice. With one game, it starts that game.
 
-Music must be Ogg Vorbis. This build does not decode MP3.
+Music can be MP3 or Ogg Vorbis. When a track is there in both formats, the app
+plays the Ogg file.
 
 The cutscene videos are optional. Without the `FMV` folder, the app skips
 them. They are large (120 to 250 MB for each game), so copy them with a card
@@ -70,14 +71,12 @@ EOF
 7z x /tmp/tr1.iso DATA FMV -o/path/to/sd/openlara
 ```
 
-The music is in `02.mp3` to `10.mp3`. These names are CD track numbers.
-OpenLara finds CD tracks by a three-digit name, so convert them to `002.ogg`
-to `010.ogg`:
+The music is in `02.mp3` to `10.mp3`, by CD track number. Copy them as they
+are:
 
 ```sh
-for n in 02 03 04 05 06 07 08 09 10; do
-    ffmpeg -i $n.mp3 -c:a libvorbis -q:a 4 /path/to/sd/openlara/audio/1/0$n.ogg
-done
+mkdir -p /path/to/sd/openlara/audio/1
+cp [01][0-9].mp3 /path/to/sd/openlara/audio/1/
 ```
 
 This release has only these nine tracks: the title theme, the level ambience
@@ -116,8 +115,8 @@ picture. If you also have the classic release, copy its `DATA/TITLEH.PCX`.
 ### Tomb Raider II
 
 From the classic Steam release `Tomb Raider (II)`: copy the level files, the
-sounds and the title picture from `data/`, and convert the music in `music/`
-to Ogg. These names are game track numbers.
+sounds and the title picture from `data/`, and the music from `music/`. The
+music names are game track numbers, and the app finds them as they are.
 
 ```sh
 T="$HOME/.local/share/Steam/steamapps/common/Tomb Raider (II)"
@@ -125,10 +124,7 @@ SD=/path/to/sd/openlara/TR2
 mkdir -p "$SD/DATA" "$SD/audio/2" "$SD/FMV"
 cp "$T"/data/*.[Tt][Rr]2 "$T/data/MAIN.SFX" "$T/data/TITLE.PCX" "$SD/DATA/"
 cp "$T"/fmv/*.RPL "$SD/FMV/"
-for f in "$T"/music/*.mp3; do
-    n=$(basename "$f" .mp3)
-    ffmpeg -i "$f" -c:a libvorbis -q:a 2 "$SD/audio/2/track_$(printf %02d "$n").ogg"
-done
+cp "$T"/music/*.mp3 "$SD/audio/2/"
 ```
 
 OpenLara does not have the vehicles yet: the boat in Venice and the snowmobile.
@@ -216,7 +212,6 @@ launcher.
   at the game's 400×240 and scaled up, so they look blocky. A possible fix:
   draw the UI at 800×480 into a separate layer and combine it with the game
   picture in the PPA (blend with a colour key).
-- **No MP3 music.** Convert the music to Ogg Vorbis.
 - **Tomb Raider II and III are not complete in OpenLara.** OpenLara does not
   have the vehicles of Tomb Raider II, or the crouch, crawl, sprint and
   monkey swing of Tomb Raider III. These are engine features: they are for
@@ -271,7 +266,11 @@ It is changed as follows:
 
 - `core.h`: a new `__TANMATSU__` platform that uses the software renderer.
 - `gapi/sw.h`: the Tanmatsu uses 16-bit RGB565 colour.
-- `sound.h`: MP3 decoding is off for the Tanmatsu.
+- `sound.h`: the Tanmatsu decodes MP3 with dr_mp3 instead of minimp3, which
+  is LGPL. An MP3 file can also start with an MPEG frame instead of an ID3
+  tag, like the music of the Steam release of Tomb Raider II.
+- `gameflow.h`: music tracks are also found by the names of the classic Steam
+  releases: `02.mp3` for Tomb Raider 1, `2.mp3` for Tomb Raider II.
 - `inventory.h`: with the software renderer, the title picture and the
   cutscene video frames are copied straight into the framebuffer. Videos show
   the newest frame, with no cross-fade between frames.
@@ -336,6 +335,7 @@ OpenLara. The other parts keep their own licences:
 | Tanmatsu platform layer (`main/`, `metadata/`) | BSD-2-Clause |
 | OpenLara engine (`components/openlara/`) | BSD-2-Clause |
 | stb_vorbis | MIT or Unlicense |
+| dr_mp3 | MIT-0 or Unlicense |
 | tinf | Zlib |
 | USB HID host (`components/badge_hid/`) | MIT, Unlicense or CC0-1.0 (see each file) |
 | Build scaffolding from tanmatsu-template | CC0-1.0 |

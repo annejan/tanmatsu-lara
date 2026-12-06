@@ -48,6 +48,12 @@ SPDX-FileCopyrightText = "2017 Sean Barrett"
 SPDX-License-Identifier = "MIT OR Unlicense"
 
 [[annotations]]
+path = "components/openlara/src/libs/dr_mp3/dr_mp3.h"
+precedence = "override"
+SPDX-FileCopyrightText = "2023 David Reid"
+SPDX-License-Identifier = "Unlicense OR MIT-0"
+
+[[annotations]]
 path = "components/openlara/src/libs/tinf/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2003 Joergen Ibsen"

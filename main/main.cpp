@@ -286,6 +286,8 @@ extern "C" void app_main(void) {
     // Keep the log file small: warnings and errors only
     esp_log_level_set("*", ESP_LOG_WARN);
 #endif
+    // The HID host logs every gamepad report: about 45 lines a second to the SD card
+    esp_log_level_set("BADGE_HID_HOST", ESP_LOG_WARN);
 
     GameFolder games[4];
     int        game_count = find_games(games, 4);

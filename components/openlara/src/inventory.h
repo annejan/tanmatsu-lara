@@ -1749,15 +1749,30 @@ struct Inventory {
             int    dstX = (Core::width  - dstW) / 2;
             int    dstY = (Core::height - dstH) / 2;
             uint32 a    = alpha;
-            for (int y = 0; y < dstH; y++) {
-                const uint8 *row = tex->memory + ((srcY + y * srcH / dstH) * tex->width + srcX) * 4;
+            // 16.16 fixed-point steps: no divide per pixel
+            uint32 stepX = (uint32(srcW) << 16) / dstW;
+            uint32 stepY = (uint32(srcH) << 16) / dstH;
+            uint32 v     = 0;
+            for (int y = 0; y < dstH; y++, v += stepY) {
+                const uint32 *row = (const uint32*)(tex->memory + ((srcY + (v >> 16)) * tex->width + srcX) * 4);
                 GAPI::ColorSW *out = GAPI::swColor + (dstY + y) * Core::width + dstX;
-                for (int x = 0; x < dstW; x++) {
-                    const uint8 *p = row + (x * srcW / dstW) * 4;
-                    uint32 r = (p[0] * a) >> 8;
-                    uint32 g = (p[1] * a) >> 8;
-                    uint32 b = (p[2] * a) >> 8;
-                    out[x] = GAPI::ColorSW(CONV_COLOR(r, g, b));
+                uint32 u = 0;
+                if (a >= 255) {
+                    for (int x = 0; x < dstW; x++, u += stepX) {
+                        uint32 c = row[u >> 16];  // RGBA8888, little endian: R in the low byte
+                        uint32 r = c & 0xFF;      // CONV_COLOR does not bracket its arguments
+                        uint32 g = (c >> 8) & 0xFF;
+                        uint32 b = (c >> 16) & 0xFF;
+                        out[x] = GAPI::ColorSW(CONV_COLOR(r, g, b));
+                    }
+                } else {
+                    for (int x = 0; x < dstW; x++, u += stepX) {
+                        uint32 c = row[u >> 16];
+                        uint32 r = ((c & 0xFF) * a) >> 8;
+                        uint32 g = (((c >> 8) & 0xFF) * a) >> 8;
+                        uint32 b = (((c >> 16) & 0xFF) * a) >> 8;
+                        out[x] = GAPI::ColorSW(CONV_COLOR(r, g, b));
+                    }
                 }
             }
             return;

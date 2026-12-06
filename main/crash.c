@@ -18,17 +18,20 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "bootloader_common.h"
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_memory_utils.h"
 #include "esp_private/panic_internal.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "riscv/rvruntime-frames.h"
 
 #define CRASH_MAGIC  0x41524c4f  // "OLRA": crashed, report on the next run
+#define CRASH_CODE_WORDS 16
 #define REPORT_MAGIC 0x50524c4f  // "OLRP": the run that reports has started
 
 typedef struct {
@@ -37,6 +40,7 @@ typedef struct {
     uint32_t mepc, ra, mcause, mtval;
     char     reason[48];
     char     task[16];
+    uint32_t code[CRASH_CODE_WORDS];  // code addresses found on the stack
 } crash_record_t;
 
 // Survives the restart, not a power cycle
@@ -71,6 +75,18 @@ void __wrap_esp_panic_handler(panic_info_t* info) {
         record.ra     = frame->ra;
         record.mcause = frame->mcause;
         record.mtval  = frame->mtval;
+        // Words on the stack that point into code are likely return
+        // addresses: the closest thing to a backtrace without frame pointers.
+        const uint32_t* stack = (const uint32_t*)frame->sp;
+        int             found = 0;
+        for (int i = 0; i < 256 && found < CRASH_CODE_WORDS; i++) {
+            if (!esp_ptr_byte_accessible(stack + i)) {
+                break;
+            }
+            if (esp_ptr_executable((void*)stack[i])) {
+                record.code[found++] = stack[i];
+            }
+        }
     }
     TaskHandle_t task = xTaskGetCurrentTaskHandleForCore(info->core);
     if (task != NULL) {
@@ -98,4 +114,12 @@ void crash_report(void) {
              record.task);
     ESP_LOGE(TAG, "MEPC 0x%08lx RA 0x%08lx MCAUSE 0x%08lx MTVAL 0x%08lx", (unsigned long)record.mepc,
              (unsigned long)record.ra, (unsigned long)record.mcause, (unsigned long)record.mtval);
+    char line[CRASH_CODE_WORDS * 11 + 1];
+    int  len = 0;
+    for (int i = 0; i < CRASH_CODE_WORDS && record.code[i] != 0; i++) {
+        len += snprintf(line + len, sizeof(line) - len, " 0x%08lx", (unsigned long)record.code[i]);
+    }
+    if (len > 0) {
+        ESP_LOGE(TAG, "Code addresses on the stack:%s", line);
+    }
 }

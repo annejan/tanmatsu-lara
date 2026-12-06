@@ -101,8 +101,9 @@ void hid_host_device_callback(hid_host_device_handle_t hid_device_handle, const 
 
     ESP_LOGI(TAG, "Event");
 
-    if (hid_event_queue) {
-        xQueueSend(hid_event_queue, &evt_queue, 0);
+    QueueHandle_t queue = hid_event_queue;  // read once: shutdown clears it from another task
+    if (queue) {
+        xQueueSend(queue, &evt_queue, 0);
     } else {
         ESP_LOGW(TAG, "Event queue not found!");
     }
@@ -760,10 +761,13 @@ static void hid_client_task(void* arg) {
 
     ESP_LOGI(TAG, "HID Driver uninstall");
     ESP_ERROR_CHECK(hid_host_uninstall());
+    // Nothing may post to the queue from now on. It is not deleted: a device
+    // callback in the USB task can have read the handle just before, and
+    // posting to a deleted queue asserts. That happened on exit, when the USB
+    // power goes off. Leaving these few bytes is the cheaper way.
     QueueHandle_t queue = hid_event_queue;
-    hid_event_queue     = NULL;  // Nothing may post to it once it is gone
+    hid_event_queue     = NULL;
     xQueueReset(queue);
-    vQueueDelete(queue);
 
     // A FreeRTOS task may not return. Falling off the end here aborts the whole firmware with
     // "Task hid_events should not return", which is a poor way to finish shutting down cleanly.

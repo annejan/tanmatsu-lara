@@ -35,7 +35,8 @@ extern "C" {
 static const char*   TAG          = "main";
 static const char    CONTENT_DIR[] = "/sd/openlara";
 static char          game_dir[64]  = "/sd/openlara";
-static QueueHandle_t input_queue  = nullptr;
+static QueueHandle_t input_queue  = nullptr;  // what the game reads (input_relay_task)
+static QueueHandle_t bsp_queue    = nullptr;  // where the BSP puts the built-in keys
 static TaskHandle_t  usb_task     = nullptr;
 static volatile bool usb_started  = false;
 
@@ -53,6 +54,18 @@ static esp_err_t mount_sd_card(void) {
         vTaskDelay(pdMS_TO_TICKS(300));
     }
     return err;
+}
+
+// The BSP queue holds 32 events and drops what does not fit. While a level
+// loads, the game reads no input, and a lost key release would leave Lara
+// running. This task moves each event at once into a larger queue.
+static void input_relay_task(void*) {
+    bsp_input_event_t event;
+    for (;;) {
+        if (xQueueReceive(bsp_queue, &event, portMAX_DELAY) == pdTRUE) {
+            xQueueSend(input_queue, &event, 0);
+        }
+    }
 }
 
 static void* openlara_thread(void*) {
@@ -256,7 +269,13 @@ extern "C" void app_main(void) {
     cfg.display.requested_color_format = BSP_DISPLAY_COLOR_FORMAT_16_565RGB;
     cfg.display.num_fbs                = 2;  // the PPA draws into one while the other is on screen
     ESP_ERROR_CHECK(bsp_device_initialize(&cfg));
-    ESP_ERROR_CHECK(bsp_input_get_queue(&input_queue));
+    ESP_ERROR_CHECK(bsp_input_get_queue(&bsp_queue));
+    input_queue = xQueueCreate(512, sizeof(bsp_input_event_t));
+    if (input_queue == nullptr ||
+        xTaskCreatePinnedToCore(input_relay_task, "input_relay", 2048, nullptr, 7, nullptr, 1) != pdPASS) {
+        ESP_LOGE(TAG, "Could not start the input relay");
+        input_queue = bsp_queue;
+    }
 
     // The backlight state on the coprocessor can persist across app switches.
     bsp_display_set_backlight_brightness(100);
@@ -342,10 +361,13 @@ extern "C" void app_main(void) {
         xTaskNotifyGive(usb_task);
         vTaskDelay(pdMS_TO_TICKS(20));
     }
-    if (usb_started) {
-        badge_hid_deinit();
+    // With a USB device still plugged in, the HID driver will not shut down.
+    // Then leave the USB power on: cutting it under a running host crashes
+    // the driver, and the restart to the launcher resets the host anyway.
+    bool usb_stopped = !usb_started || badge_hid_deinit() == ESP_OK;
+    if (usb_stopped) {
+        bsp_power_set_usb_host_boost_enabled(false);
     }
-    bsp_power_set_usb_host_boost_enabled(false);
 
     switch (rc) {
         case OPENLARA_ERR_NO_DATA:

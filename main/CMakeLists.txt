@@ -11,6 +11,7 @@ idf_component_register(
 		"audio.c"
 		"sdlog.c"
 		"crash.c"
+		"fastread.c"
 	PRIV_REQUIRES
 		esp_lcd
 		esp_driver_ppa
@@ -43,3 +44,5 @@ idf_build_set_property(COMPILE_OPTIONS "-Wno-error=unused-const-variable" APPEND
 
 # A crash goes back to the launcher (crash.c)
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
+# Big reads from the SD card skip stdio (fastread.c)
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=fread")

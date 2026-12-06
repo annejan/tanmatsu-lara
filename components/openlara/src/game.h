@@ -69,7 +69,13 @@ namespace Game {
             playVideo = !saveSlots[loadSlot].isCheckpoint();
 
         delete level;
+    #ifdef _OS_TANMATSU
+        int loadStart = osGetTimeMS();
+    #endif
         level = new Level(*lvl);
+    #ifdef _OS_TANMATSU
+        LOG("level %s read in %d ms\n", lvl->name ? lvl->name : "?", osGetTimeMS() - loadStart);
+    #endif
 
         bool playLogo = level->level.isTitle() && id == TR::LVL_MAX;
         playVideo = playVideo && (id != level->level.id);

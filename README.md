@@ -233,6 +233,11 @@ If ESP-IDF is not in `~/.espressif`, write its paths to `.IDF_PATH` and
 make build DEVICE=tanmatsu      # or DEVICE=konsool
 ```
 
+This is a development build: every 5 seconds the log shows the frame rate and
+where the frame time goes. `make build RELEASE=1` leaves that out and logs
+only warnings and errors. The GitHub releases (from a `v*` tag) are release
+builds.
+
 To put the app on a badge that is connected over USB:
 
 ```sh

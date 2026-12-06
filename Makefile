@@ -12,6 +12,8 @@ APP_DIR ?= /int/apps/$(APP_SLUG)
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)
 FAT ?= 0
+# RELEASE=1: no frame-time profiling and only warnings and errors in the log
+RELEASE ?= 0
 SDKCONFIG_DEFAULTS ?= sdkconfigs/general;sdkconfigs/$(DEVICE)
 SDKCONFIG ?= sdkconfig_$(DEVICE)
 
@@ -40,7 +42,7 @@ else
 $(error "OpenLara only runs on the ESP32-P4 badges: DEVICE=tanmatsu or DEVICE=konsool")
 endif
 
-IDF_PARAMS := -B $(BUILD) -DDEVICE=$(DEVICE) -DSDKCONFIG_DEFAULTS="$(SDKCONFIG_DEFAULTS)" -DSDKCONFIG=$(SDKCONFIG) -DIDF_TARGET=$(IDF_TARGET) -DFAT=$(FAT)
+IDF_PARAMS := -B $(BUILD) -DDEVICE=$(DEVICE) -DSDKCONFIG_DEFAULTS="$(SDKCONFIG_DEFAULTS)" -DSDKCONFIG=$(SDKCONFIG) -DIDF_TARGET=$(IDF_TARGET) -DFAT=$(FAT) -DRELEASE=$(RELEASE)
 
 #####
 

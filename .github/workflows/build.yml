@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          make build DEVICE=${{ matrix.device }} IDF_SOURCE="$IDF_PATH/export.sh"
+          make build DEVICE=${{ matrix.device }} IDF_SOURCE="$IDF_PATH/export.sh" RELEASE=${{ startsWith(github.ref, 'refs/tags/v') && 1 || 0 }}
           cp build/${{ matrix.device }}/application.bin openlara-${{ matrix.device }}.bin
       - uses: actions/upload-artifact@v4
         with:

@@ -1187,7 +1187,11 @@ namespace GAPI {
         }
     }
 
-    #ifdef _OS_TANMATSU
+    #if defined(_OS_TANMATSU) && !defined(OPENLARA_RELEASE)
+        #define SW_PROFILE
+    #endif
+
+    #ifdef SW_PROFILE
         // CPU cycles spent in transform and in rasterization, and the number
         // of primitives drawn: read and cleared by the platform loop
         uint64 swProfTransform, swProfRaster;
@@ -1201,7 +1205,7 @@ namespace GAPI {
             return;
         }
 
-    #ifdef _OS_TANMATSU
+    #ifdef SW_PROFILE
         uint32 profStart = SW_PROF_NOW();
     #endif
 
@@ -1211,7 +1215,7 @@ namespace GAPI {
 
         bool colored = transform(mesh->iBuffer, mesh->vBuffer, range.iStart, range.iCount, range.vStart);
 
-    #ifdef _OS_TANMATSU
+    #ifdef SW_PROFILE
         uint32 profMid = SW_PROF_NOW();
         swProfTransform += uint32(profMid - profStart);
         swProfPrims     += swQuads.length + swTriangles.length;
@@ -1234,7 +1238,7 @@ namespace GAPI {
 
         curTile = oldTile;
 
-    #ifdef _OS_TANMATSU
+    #ifdef SW_PROFILE
         swProfRaster += uint32(SW_PROF_NOW() - profMid);
     #endif
     }

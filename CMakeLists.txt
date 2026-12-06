@@ -1,3 +1,10 @@
 cmake_minimum_required(VERSION 3.10)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+
+# make build RELEASE=1 (CI does this for v* tags): no frame-time profiling,
+# and only warnings and errors in the log.
+if(RELEASE)
+    idf_build_set_property(COMPILE_DEFINITIONS "OPENLARA_RELEASE=1" APPEND)
+endif()
+
 project(application)

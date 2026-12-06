@@ -466,9 +466,11 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
             shown_frames = 0;
         }
         if (now - fps_time >= 5000000) {
+            // A release build logs warnings and errors only (main.cpp), so not this
             ESP_LOGI(TAG, "%.1f fps, free internal %u, PSRAM %u", fps_frames * 1000000.0 / double(now - fps_time),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+#ifndef OPENLARA_RELEASE
             if (fps_frames > 0) {
                 // Per frame, in milliseconds. Transform and raster are part of render.
                 double n   = fps_frames;
@@ -481,6 +483,7 @@ int openlara_run(const char* content_dir, QueueHandle_t queue) {
             prof_update = prof_render = prof_overlay = prof_present = 0;
             GAPI::swProfTransform = GAPI::swProfRaster = 0;
             GAPI::swProfPrims = GAPI::swProfCalls = 0;
+#endif
             fps_time   = now;
             fps_frames = 0;
         }

@@ -282,6 +282,10 @@ extern "C" void app_main(void) {
 
     sdlog_start("/sd/openlara/log.txt", "/sd/openlara/log.old.txt");
     ESP_LOGI(TAG, "OpenLara for Tanmatsu, built " __DATE__ " " __TIME__);
+#ifdef OPENLARA_RELEASE
+    // Keep the log file small: warnings and errors only
+    esp_log_level_set("*", ESP_LOG_WARN);
+#endif
 
     GameFolder games[4];
     int        game_count = find_games(games, 4);

@@ -718,12 +718,6 @@ struct Inventory {
         active    = false;
         phaseRing = 0.0f;
 
-    #ifdef _GAPI_SW
-        // The software renderer cannot draw RGBA video frames, and decoding them costs a lot of
-        // CPU for a black screen: skip the logo and the FMVs.
-        playLogo = playVideo = false;
-    #endif
-
         this->playLogo  = playLogo;
         this->playVideo = playVideo;
 
@@ -2044,11 +2038,18 @@ struct Inventory {
 
             Core::resetLights();
 
+        #ifdef _GAPI_SW
+            // renderTitleBG copies the frame straight into the framebuffer and
+            // cannot blend: show the newest frame only, with no cross-fade.
+            background[0] = video->frameTex[1];
+            renderTitleBG(1.0f, sy, 255, 1.0f, ch);
+        #else
             background[0] = video->frameTex[0];
             renderTitleBG(1.0f, sy, 255, 1.0f, ch);
 
             background[0] = video->frameTex[1];
             renderTitleBG(1.0f, sy, clamp(int((video->stepTimer / video->step) * 255), 0, 255), 1.0f, ch);
+        #endif
 
             background[0] = tmp;
 

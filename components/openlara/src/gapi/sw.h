@@ -296,6 +296,11 @@ namespace GAPI {
         swDepth = NULL;
         swDepthTest  = true;
         swDepthWrite = true;
+        // No power-of-two limit here. Without this, a texture is padded to the
+        // next power of two, but Texture::update still copies width * height
+        // texels from unpadded data: video frames came out sheared, read past
+        // the end of the frame buffer, and the padding wasted memory.
+        Core::support.texNPOT = true;
         for (uint32 n = 2; n < SW_RCP_MAX; n++) {
             swRcpI[n] = uint32((uint64(1) << 32) / n);
             swRcpF[n] = 1.0f / float(n);

@@ -36,6 +36,7 @@ Copy the files to the SD card like this:
 /openlara/
 ├── DATA/          ← Tomb Raider 1: the level files (*.PHD), and TITLEH.PCX if you have it
 ├── audio/1/       ← optional: the music, as Ogg Vorbis (see below for names)
+├── FMV/           ← optional: the cutscene videos
 ├── cache/         ← the app makes this: settings and savegames
 ├── TR2/           ← optional: Tomb Raider II, with its own DATA/, audio/ and cache/
 ├── TR3/           ← optional: Tomb Raider III
@@ -48,8 +49,9 @@ choice. With one game, it starts that game.
 
 Music must be Ogg Vorbis. This build does not decode MP3.
 
-The software renderer cannot show the cutscene videos, so the app skips them.
-You do not need the FMV folder.
+The cutscene videos are optional. Without the `FMV` folder, the app skips
+them. They are large (120 to 250 MB for each game), so copy them with a card
+reader.
 
 ### From Tomb Raider (1996), the classic release
 
@@ -85,8 +87,10 @@ and a few others. Some music cues are silent.
 
 The Remastered release keeps the original level files next to its new HD
 assets. The levels in `1/DATA/*.PHD` are the classic ones with small fixes,
-and OpenLara loads them. OpenLara cannot use the HD assets: `TEX/`, `PIX/`,
-`FMV/` and the `.TRG`, `.PDP`, `.MAP` and `.TEX` files.
+and OpenLara loads them. `1/FMV/OG/` has the original cutscene videos, in
+the PlayStation format, and OpenLara plays them. OpenLara cannot use the HD
+assets: `TEX/`, `PIX/`, `FMV/HD/` and the `.TRG`, `.PDP`, `.MAP` and `.TEX`
+files.
 
 `1/TRACKS/` has the full soundtrack as Ogg Vorbis. These names are OpenLara's
 own game track numbers, so they become `track_NN.ogg`. `TRACKS/EN/` has Lara's
@@ -96,8 +100,9 @@ lines in other languages.
 ```sh
 R="$HOME/.local/share/Steam/steamapps/common/Tomb Raider I-III Remastered/1"
 SD=/path/to/sd/openlara
-mkdir -p "$SD/DATA" "$SD/audio/1"
+mkdir -p "$SD/DATA" "$SD/audio/1" "$SD/FMV"
 cp "$R"/DATA/*.PHD "$SD/DATA/"
+cp "$R"/FMV/OG/*.FMV "$SD/FMV/"
 for f in "$R"/TRACKS/[0-9]*.OGG "$R"/TRACKS/EN/[0-9]*.OGG; do
     n=$(basename "$f" .OGG)
     cp "$f" "$SD/audio/1/track_$(printf %02d "$n").ogg"
@@ -116,8 +121,9 @@ to Ogg. These names are game track numbers.
 ```sh
 T="$HOME/.local/share/Steam/steamapps/common/Tomb Raider (II)"
 SD=/path/to/sd/openlara/TR2
-mkdir -p "$SD/DATA" "$SD/audio/2"
+mkdir -p "$SD/DATA" "$SD/audio/2" "$SD/FMV"
 cp "$T"/data/*.[Tt][Rr]2 "$T/data/MAIN.SFX" "$T/data/TITLE.PCX" "$SD/DATA/"
+cp "$T"/fmv/*.RPL "$SD/FMV/"
 for f in "$T"/music/*.mp3; do
     n=$(basename "$f" .mp3)
     ffmpeg -i "$f" -c:a libvorbis -q:a 2 "$SD/audio/2/track_$(printf %02d "$n").ogg"
@@ -128,8 +134,8 @@ OpenLara does not have the vehicles yet: the boat in Venice and the snowmobile.
 
 ### Tomb Raider III
 
-From the classic Steam release `TombRaider (III)`: copy `data/`, `cuts/` and
-the pictures in `pix/`. Its music is in `audio/cdaudio.wad` (229 MB). This
+From the classic Steam release `TombRaider (III)`: copy `data/`, `cuts/`,
+`fmv/` and the pictures in `pix/`. Its music is in `audio/cdaudio.wad` (229 MB). This
 port can also play Ogg tracks by game track number, so the smaller tracks of
 the Remastered release (`3/TRACKS/`) can be used instead.
 
@@ -137,10 +143,11 @@ the Remastered release (`3/TRACKS/`) can be used instead.
 T="$HOME/.local/share/Steam/steamapps/common/TombRaider (III)"
 R="$HOME/.local/share/Steam/steamapps/common/Tomb Raider I-III Remastered/3/TRACKS"
 SD=/path/to/sd/openlara/TR3
-mkdir -p "$SD/DATA" "$SD/cuts" "$SD/pix" "$SD/audio/3"
+mkdir -p "$SD/DATA" "$SD/cuts" "$SD/pix" "$SD/fmv" "$SD/audio/3"
 cp "$T"/data/*.TR2 "$T/data/MAIN.SFX" "$SD/DATA/"
 cp "$T"/cuts/*.TR2 "$SD/cuts/"
 cp "$T"/pix/*.BMP "$SD/pix/"
+cp "$T"/fmv/*.rpl "$SD/fmv/"
 for f in "$R"/[0-9]*.OGG; do
     n=$(basename "$f" .OGG)
     cp "$f" "$SD/audio/3/track_$(printf %02d "$n").ogg"
@@ -208,8 +215,6 @@ launcher.
   at the game's 400×240 and scaled up, so they look blocky. A possible fix:
   draw the UI at 800×480 into a separate layer and combine it with the game
   picture in the PPA (blend with a colour key).
-- **No cutscene videos.** The software renderer cannot play them, so the app
-  skips them.
 - **No MP3 music.** Convert the music to Ogg Vorbis.
 - **Tomb Raider II and III are not complete in OpenLara.** OpenLara does not
   have the vehicles of Tomb Raider II, or the crouch, crawl, sprint and
@@ -261,8 +266,11 @@ It is changed as follows:
 - `core.h`: a new `__TANMATSU__` platform that uses the software renderer.
 - `gapi/sw.h`: the Tanmatsu uses 16-bit RGB565 colour.
 - `sound.h`: MP3 decoding is off for the Tanmatsu.
-- `inventory.h`: with the software renderer, the logo and cutscene videos are
-  skipped, and the title picture is copied straight into the framebuffer.
+- `inventory.h`: with the software renderer, the title picture and the
+  cutscene video frames are copied straight into the framebuffer. Videos show
+  the newest frame, with no cross-fade between frames.
+- `gapi/sw.h`: textures are not padded to a power of two. The padding made
+  `Texture::update` read video frames with the wrong row length.
 - `gapi/sw.h`: the depth buffer is on, with 16-bit depth over the full z
   range. Depth test and write follow the engine's render state.
 - `gapi/sw.h`: polygons are clipped at the near plane and at a guard band

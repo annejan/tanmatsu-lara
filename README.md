@@ -55,9 +55,9 @@ reader.
 
 ### From Tomb Raider (1996), the classic release
 
-This release runs the DOS game in DOSBox. The `DATA` folder is inside
-`GAME.GOG`, which is a raw CD image with 2352-byte sectors. Convert it to an
-ISO image, then extract `DATA` from it with 7-Zip:
+This release runs the DOS game in DOSBox. The `DATA` and `FMV` folders are
+inside `GAME.GOG`, which is a raw CD image with 2352-byte sectors. Convert it
+to an ISO image, then extract the folders from it with 7-Zip:
 
 ```sh
 cd "$HOME/.local/share/Steam/steamapps/common/Tomb Raider (I)"
@@ -67,7 +67,7 @@ with open(sys.argv[1], "rb") as src, open(sys.argv[2], "wb") as dst:
     while sector := src.read(2352):
         dst.write(sector[16:16 + 2048])
 EOF
-7z x /tmp/tr1.iso DATA -o/path/to/sd/openlara
+7z x /tmp/tr1.iso DATA FMV -o/path/to/sd/openlara
 ```
 
 The music is in `02.mp3` to `10.mp3`. These names are CD track numbers.
@@ -88,7 +88,8 @@ and a few others. Some music cues are silent.
 The Remastered release keeps the original level files next to its new HD
 assets. The levels in `1/DATA/*.PHD` are the classic ones with small fixes,
 and OpenLara loads them. `1/FMV/OG/` has the original cutscene videos, in
-the PlayStation format, and OpenLara plays them. OpenLara cannot use the HD
+the PlayStation format, and OpenLara plays them. The classic release has the
+same videos at half the size (119 MB), and the Core Design logo too. OpenLara cannot use the HD
 assets: `TEX/`, `PIX/`, `FMV/HD/` and the `.TRG`, `.PDP`, `.MAP` and `.TEX`
 files.
 
@@ -102,7 +103,7 @@ R="$HOME/.local/share/Steam/steamapps/common/Tomb Raider I-III Remastered/1"
 SD=/path/to/sd/openlara
 mkdir -p "$SD/DATA" "$SD/audio/1" "$SD/FMV"
 cp "$R"/DATA/*.PHD "$SD/DATA/"
-cp "$R"/FMV/OG/*.FMV "$SD/FMV/"
+cp "$R"/FMV/OG/*.FMV "$SD/FMV/"    # or the classic release's FMV/*.RPL
 for f in "$R"/TRACKS/[0-9]*.OGG "$R"/TRACKS/EN/[0-9]*.OGG; do
     n=$(basename "$f" .OGG)
     cp "$f" "$SD/audio/1/track_$(printf %02d "$n").ogg"

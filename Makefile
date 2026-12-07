@@ -5,7 +5,7 @@ PORT ?= /dev/ttyACM0
 # Application metadata (see metadata/metadata.json)
 APP_SLUG ?= com.annejan.openlara
 APP_TITLE ?= OpenLara
-APP_REVISION ?= 5
+APP_REVISION ?= 6
 APP_DIR ?= /int/apps/$(APP_SLUG)
 
 # Build parameters

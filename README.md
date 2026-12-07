@@ -251,11 +251,15 @@ radio coprocessor, not the ESP32-P4.
 | `main/openlara_tanmatsu.cpp` | Compiles the engine and supplies its OS hooks, input and game loop |
 | `main/display.c` | PPA scale and rotate into the panel's double-buffered framebuffers, from a task on core 1 while the game draws the next frame. Then the text layer goes on top, one pixel per panel pixel |
 | `main/audio.c` | Feeds OpenLara's 44.1 kHz stereo mixer to the codec from a task on core 1 |
-| `main/sdlog.c` | Copies the log to `/openlara/log.txt`, because the P4 has no serial console here |
+| `main/sdlog.c` | Copies the log to `/openlara/log.txt`, because the P4 has no serial console here. A task of its own writes it, so logging never waits for the card |
+| `main/crash.c` | After a crash, the next start writes what happened to the log and goes back to the launcher |
+| `main/fastread.c` | Reads of 16 KB or more go past stdio into an aligned buffer: level files load more than twice as fast |
 | `components/openlara/` | The OpenLara engine (header-only) |
 
 The approach in `display.c` follows the Tanmatsu port of
-[TIC-80](https://github.com/nesbox/TIC-80).
+[TIC-80](https://github.com/nesbox/TIC-80). The SD log, the fast reads and
+the crash handling came from the other game ports for the Tanmatsu: Red Alert
+and Descent.
 
 ### Changes to OpenLara
 

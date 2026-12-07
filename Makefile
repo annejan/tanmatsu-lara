@@ -7,6 +7,8 @@ APP_SLUG ?= com.annejan.openlara
 APP_TITLE ?= OpenLara
 APP_REVISION ?= 6
 APP_DIR ?= /int/apps/$(APP_SLUG)
+SD_APP_DIR ?= /sd/apps/$(APP_SLUG)
+APP_EXECUTABLE ?= openlara.bin
 
 # Build parameters
 IDF_VERSION ?= v6.0.2
@@ -73,6 +75,23 @@ install-metadata:
 	./badgelink.sh fs upload $(APP_DIR)/icon16.png ../../metadata/icon16.png; \
 	./badgelink.sh fs upload $(APP_DIR)/icon32.png ../../metadata/icon32.png; \
 	./badgelink.sh fs upload $(APP_DIR)/icon64.png ../../metadata/icon64.png
+
+# install-sd: put the app on the SD card instead of in AppFS. The launcher
+# lists apps in /sd/apps/<slug>/ and copies the executable into AppFS when the
+# app starts, so the app takes AppFS space only while it is cached there.
+# "fs mkdir" makes badgelink time out on the SD card, but the folder is made.
+# So check first, and ignore the mkdir error.
+.PHONY: install-sd
+install-sd: build
+	cd badgelink/tools; \
+	for dir in /sd/apps $(SD_APP_DIR); do \
+		./badgelink.sh fs stat $$dir > /dev/null 2>&1 || ./badgelink.sh fs mkdir $$dir > /dev/null 2>&1 || true; \
+	done; \
+	./badgelink.sh fs upload $(SD_APP_DIR)/metadata.json ../../metadata/metadata.json; \
+	./badgelink.sh fs upload $(SD_APP_DIR)/icon16.png ../../metadata/icon16.png; \
+	./badgelink.sh fs upload $(SD_APP_DIR)/icon32.png ../../metadata/icon32.png; \
+	./badgelink.sh fs upload $(SD_APP_DIR)/icon64.png ../../metadata/icon64.png; \
+	./badgelink.sh fs upload $(SD_APP_DIR)/$(APP_EXECUTABLE) ../../$(BUILD)/application.bin
 
 .PHONY: run
 run:

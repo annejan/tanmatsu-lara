@@ -240,6 +240,17 @@ make install DEVICE=tanmatsu    # upload the app and its icon
 make run DEVICE=tanmatsu        # start it
 ```
 
+When AppFS is full, put the app on the SD card instead:
+
+```sh
+make install-sd DEVICE=tanmatsu RELEASE=1
+```
+
+This puts the app, its metadata and its icons in `/sd/apps/com.annejan.openlara/`.
+The launcher shows the app and copies it into AppFS when you start it. With
+"Auto-cleanup AppFS" on, the launcher removes copies that were not used for
+the longest time.
+
 Do not use `make flash`. On a Tanmatsu, the `/dev/ttyACM*` port is the ESP32-C6
 radio coprocessor, not the ESP32-P4.
 

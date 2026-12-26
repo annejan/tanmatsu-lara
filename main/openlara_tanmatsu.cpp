@@ -241,7 +241,9 @@ static void poll_gamepad(void) {
     }
     last_gamepad_sequence = state.sequence;
 
-    if (!state.gamepad_seen || !state.device_connected) {
+    // Not state.device_connected: that goes when any USB device goes, also the
+    // mouse next to a gamepad that stays. gamepad_seen is the gamepad's own.
+    if (!state.gamepad_seen) {
         // Unplugged: centre the sticks too, or Lara keeps running.
         Input::setJoyPos(0, jkL, vec2(0.0f));
         Input::setJoyPos(0, jkR, vec2(0.0f));

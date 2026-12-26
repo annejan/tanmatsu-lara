@@ -219,9 +219,14 @@ esp_err_t decode_descriptor_register_driver(const uint8_t* const desc, const int
 
     ESP_LOGI(TAG, "Gamepad driver analysing");
     ESP_LOG_BUFFER_HEX(TAG, desc, desc_len);
-    if (!hid_gamepad_open(&gamepad, desc, (size_t)desc_len, vid, pid)) {
+    // Open into a copy: the second interface of a keyboard or a mouse (media keys) is not a pad,
+    // and must not take the layout of a pad that is already connected.
+    static hid_gamepad_t opened;  // static: too big for the stack of the task that calls this
+    if (!hid_gamepad_open(&opened, desc, (size_t)desc_len, vid, pid)) {
         ESP_LOGW(TAG, "Could not identify gamepad-compatible descriptor");
+        return ESP_ERR_NOT_SUPPORTED;
     }
+    gamepad = opened;
 
     return ESP_OK;
 }

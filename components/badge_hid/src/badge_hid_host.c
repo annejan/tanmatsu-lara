@@ -43,6 +43,26 @@ void badge_hid_get_state(badge_hid_state_t* out) {
     taskEXIT_CRITICAL(&hid_state_lock);
 }
 
+/// The interface whose reports are decoded as the gamepad, or NULL. The first that connects is
+/// the one; others are ignored until it is unplugged.
+static hid_host_device_handle_t gamepad_handle = NULL;
+
+/// The interface being set up in hid_host_device_event(), and whether it was unplugged while
+/// that ran. A handle that is gone, and freed, must not become gamepad_handle.
+static hid_host_device_handle_t connecting      = NULL;
+static bool                     connecting_gone = false;
+
+/// Make `handle` the gamepad, unless it was unplugged while it was being set up
+static bool claim_gamepad(hid_host_device_handle_t handle) {
+    taskENTER_CRITICAL(&hid_state_lock);
+    const bool ok = connecting == handle && !connecting_gone;
+    if (ok) {
+        gamepad_handle = handle;
+    }
+    taskEXIT_CRITICAL(&hid_state_lock);
+    return ok;
+}
+
 static void print_report_descriptor(const uint8_t* const desc, const int desc_len) {
     if (!desc || desc_len == 0) {
         ESP_LOGW(TAG, "No HID report descriptor");
@@ -597,7 +617,7 @@ static void hid_host_interface_callback(hid_host_device_handle_t         hid_dev
                 } else if (HID_PROTOCOL_MOUSE == dev_params.proto) {
                     hid_host_mouse_report_callback(data, data_length);
                 }
-            } else {
+            } else if (hid_device_handle == gamepad_handle) {
                 hid_host_generic_report_callback(data, data_length);
             }
 
@@ -605,13 +625,19 @@ static void hid_host_interface_callback(hid_host_device_handle_t         hid_dev
         case HID_HOST_INTERFACE_EVENT_DISCONNECTED:
             ESP_LOGI(TAG, "HID Device, protocol '%s' DISCONNECTED", hid_proto_name_str[dev_params.proto]);
             ESP_ERROR_CHECK(hid_host_device_close(hid_device_handle));
-            release_held_buttons();
+            if (hid_device_handle == gamepad_handle) {
+                release_held_buttons();
+            }
             taskENTER_CRITICAL(&hid_state_lock);
+            if (hid_device_handle == connecting) {
+                connecting_gone = true;
+            }
             hid_state.sequence++;
             hid_state.device_connected = false;
-            if (HID_SUBCLASS_BOOT_INTERFACE != dev_params.sub_class) {
+            if (hid_device_handle == gamepad_handle) {
                 // The pad is gone: forget its last report, so a keyboard that connects later does
                 // not bring a stale stick position back to life.
+                gamepad_handle         = NULL;
                 hid_state.gamepad_seen = false;
                 memset((void*)&hid_state.gamepad, 0, sizeof(hid_state.gamepad));
                 hid_state.gamepad.lx = hid_state.gamepad.ly = 128;
@@ -662,6 +688,11 @@ static void hid_host_device_event(hid_host_device_handle_t hid_device_handle, co
         case HID_HOST_DRIVER_EVENT_CONNECTED:
             ESP_LOGI(TAG, "HID Device, protocol '%s' CONNECTED", hid_proto_name_str[dev_params.proto]);
 
+            taskENTER_CRITICAL(&hid_state_lock);
+            connecting      = hid_device_handle;
+            connecting_gone = false;
+            taskEXIT_CRITICAL(&hid_state_lock);
+
             const hid_host_device_config_t dev_config = {.callback = hid_host_interface_callback, .callback_arg = NULL};
             ESP_ERROR_CHECK(hid_host_device_open(hid_device_handle, &dev_config));
 
@@ -699,12 +730,22 @@ static void hid_host_device_event(hid_host_device_handle_t hid_device_handle, co
             size_t         desc_len = 0;
             const uint8_t* desc     = hid_host_get_report_descriptor(hid_device_handle, &desc_len);
 
-            ESP_ERROR_CHECK(decode_descriptor_register_driver(desc, desc_len, dev_params.proto, info.VID, info.PID));
+            // The layout of the gamepad is replaced only while no gamepad uses it, and only by that
+            // of a gamepad: a keyboard's media keys are an interface of their own.
+            bool is_gamepad = false;
+            if (HID_SUBCLASS_BOOT_INTERFACE == dev_params.sub_class || HID_PROTOCOL_NONE != dev_params.proto) {
+                ESP_ERROR_CHECK(decode_descriptor_register_driver(desc, desc_len, dev_params.proto, info.VID, info.PID));
+            } else if (gamepad_handle != NULL) {
+                ESP_LOGI(TAG, "A gamepad is already in use, ignoring this interface");
+            } else if (decode_descriptor_register_driver(desc, desc_len, dev_params.proto, info.VID, info.PID) ==
+                       ESP_OK) {
+                is_gamepad = claim_gamepad(hid_device_handle);
+            }
 
             // Some gamepads enumerate, hand out a report descriptor and then say nothing at all
             // until they are asked to start reporting. The hid-host component knows which ones
             // and what to send; sending it is up to us, since we hold the USB handle.
-            const hid_gamepad_quirk_t* quirk = badge_hid_gamepad_quirk();
+            const hid_gamepad_quirk_t* quirk = is_gamepad ? badge_hid_gamepad_quirk() : NULL;
             if (quirk != NULL && quirk->enable_report != NULL) {
                 uint8_t enable[8]  = {0};
                 size_t  enable_len = quirk->enable_report_length;

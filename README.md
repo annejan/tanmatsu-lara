@@ -196,7 +196,8 @@ the bottom, B on the right, X on the left and Y at the top.
 | Start | Start |
 
 You can change the buttons in the game's options menu. F1, F2 and F3 are on
-the keyboard only.
+the keyboard only. With a hub, a mouse or a keyboard can be plugged in and out
+beside the gamepad.
 
 In the game picker, use the up and down arrows (or the d-pad) to choose,
 Enter (or the gamepad's A button) to start, and Esc or F1 to go back to the
